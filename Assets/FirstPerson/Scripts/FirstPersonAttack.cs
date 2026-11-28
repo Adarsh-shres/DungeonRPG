@@ -8,11 +8,13 @@ public sealed class FirstPersonAttack : MonoBehaviour
 {
     [SerializeField] private Animator armsAnimator;
     [SerializeField] private Camera playerCamera;
+    [SerializeField] private GameObject equippedWeaponVisual;
     [SerializeField, Min(1)] private int damage = 25;
     [SerializeField, Min(0.1f)] private float attackRange = 2f;
     [SerializeField, Range(0f, 1f)] private float impactTime = 0.35f;
 
     private static readonly int Relax = Animator.StringToHash("ArmsRig|relax");
+    private static readonly int KnifeDraw = Animator.StringToHash("ArmsRig|knife_draw");
     private static readonly int KnifeIdle = Animator.StringToHash("ArmsRig|knife_idle");
     private static readonly int KnifeHit = Animator.StringToHash("ArmsRig|knife_hit_01");
     private static readonly int Equip = Animator.StringToHash("Equip");
@@ -44,7 +46,23 @@ public sealed class FirstPersonAttack : MonoBehaviour
         }
     }
 
-    private void OnDisable() => impactPending = false;
+    private void LateUpdate()
+    {
+        if (equippedWeaponVisual == null || armsAnimator == null || !armsAnimator.isActiveAndEnabled) return;
+
+        int state = armsAnimator.GetCurrentAnimatorStateInfo(0).shortNameHash;
+        bool drawing = armsAnimator.IsInTransition(0) &&
+            armsAnimator.GetNextAnimatorStateInfo(0).shortNameHash == KnifeDraw;
+        bool visible = drawing || state == KnifeDraw || state == KnifeIdle || state == KnifeHit;
+        if (equippedWeaponVisual.activeSelf != visible)
+            equippedWeaponVisual.SetActive(visible);
+    }
+
+    private void OnDisable()
+    {
+        impactPending = false;
+        if (equippedWeaponVisual != null) equippedWeaponVisual.SetActive(false);
+    }
 
     private void ApplyHit()
     {
