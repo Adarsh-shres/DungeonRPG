@@ -5,6 +5,7 @@ public sealed class EnemyHealth : MonoBehaviour
 {
     [SerializeField, Min(1)] private int maxHealth = 100;
 
+    public int MaxHealth => maxHealth;
     public int CurrentHealth { get; private set; }
 
     private void Awake() => CurrentHealth = maxHealth;
