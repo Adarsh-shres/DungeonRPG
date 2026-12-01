@@ -50,7 +50,7 @@ public static class EnemySetup
             agent.speed = 3f;
             agent.acceleration = 12f;
             agent.angularSpeed = 360f;
-            agent.stoppingDistance = 1.2f;
+            agent.stoppingDistance = 1.8f;
             agent.autoBraking = true;
             GameObject visual = GameObject.CreatePrimitive(PrimitiveType.Capsule);
             visual.name = "Capsule Visual";
