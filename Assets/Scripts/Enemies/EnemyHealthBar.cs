@@ -5,6 +5,10 @@ using UnityEngine.UI;
 [RequireComponent(typeof(EnemyHealth))]
 public sealed class EnemyHealthBar : MonoBehaviour
 {
+    private const float WorldScale = 0.01f;
+    private const float BarWidth = 90f;
+    private const float DamageGap = 0.08f;
+
     [SerializeField, Min(0f)] private float height = 2.2f;
 
     private EnemyHealth health;
@@ -20,19 +24,27 @@ public sealed class EnemyHealthBar : MonoBehaviour
         bar = (RectTransform)barObject.transform;
         bar.SetParent(transform, false);
         bar.localPosition = Vector3.up * height;
-        bar.localScale = Vector3.one * 0.01f;
-        bar.sizeDelta = new Vector2(90f, 12f);
+        bar.localScale = Vector3.one * WorldScale;
+        bar.sizeDelta = new Vector2(BarWidth, 12f);
         barObject.GetComponent<Canvas>().renderMode = RenderMode.WorldSpace;
 
         RectTransform background = CreateImage("Background", bar, new Color32(35, 20, 20, 255));
         fill = CreateImage("Fill", background, new Color32(225, 65, 65, 255));
         fill.offsetMin = new Vector2(2f, 2f);
         fill.offsetMax = new Vector2(-2f, -2f);
+
+        // Existing scene instances get the default display without requiring scene edits.
+        if (!TryGetComponent<EnemyDamagePopup>(out _)) gameObject.AddComponent<EnemyDamagePopup>();
     }
 
     private void OnEnable() => bar.gameObject.SetActive(true);
 
     private void OnDisable() => bar.gameObject.SetActive(false);
+
+    public Vector3 BarCenter => transform.TransformPoint(Vector3.up * height);
+
+    public Vector3 DamageAnchor(Vector3 cameraRight) => BarCenter + cameraRight *
+        ((BarWidth * WorldScale * 0.5f + DamageGap) * Mathf.Abs(transform.lossyScale.x));
 
     private void LateUpdate()
     {
