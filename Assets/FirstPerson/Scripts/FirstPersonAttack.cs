@@ -11,6 +11,10 @@ public sealed class FirstPersonAttack : MonoBehaviour
     [SerializeField] private GameObject equippedWeaponVisual;
     [SerializeField, Min(1)] private int damage = 25;
     [SerializeField, Min(0.1f)] private float attackRange = 2f;
+    [SerializeField, Range(0f, 0.99f), Tooltip("Fraction of attack range that deals full damage.")]
+    private float fullDamageRangeFraction = 0.5f;
+    [SerializeField, Range(0f, 1f), Tooltip("Fraction of base damage dealt at maximum reach. Hits deal at least 1 damage.")]
+    private float maxRangeDamageMultiplier = 0.4f;
     [SerializeField, Range(0f, 1f)] private float impactTime = 0.35f;
 
     private static readonly int Relax = Animator.StringToHash("ArmsRig|relax");
@@ -83,7 +87,12 @@ public sealed class FirstPersonAttack : MonoBehaviour
             closestDistance = hit.distance;
             victim = health;
         }
-        if (victim != null) victim.TakeDamage(damage);
+        if (victim == null) return;
+
+        float fullDamageRange = attackRange * fullDamageRangeFraction;
+        float falloff = Mathf.InverseLerp(fullDamageRange, attackRange, closestDistance);
+        float scaledDamage = damage * Mathf.Lerp(1f, maxRangeDamageMultiplier, falloff);
+        victim.TakeDamage(Mathf.Max(1, Mathf.RoundToInt(scaledDamage)));
     }
 
     private static void ReadInput(out bool toggleWeaponPressed, out bool attackPressed)
