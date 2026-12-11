@@ -4,25 +4,39 @@ using UnityEngine;
 [DisallowMultipleComponent]
 public sealed class InteractionPrompt : MonoBehaviour
 {
-    [SerializeField] private GameObject panel;
+    [SerializeField] private CanvasGroup promptGroup;
     [SerializeField] private GameObject keycap;
-    [SerializeField] private TMP_Text objectName;
     [SerializeField] private TMP_Text actionText;
     [SerializeField] private TMP_Text hintText;
-    [SerializeField] private Color actionColor = new Color32(239, 230, 213, 255);
-    [SerializeField] private Color lockedColor = new Color32(198, 165, 101, 255);
+    [SerializeField, Min(0f)] private float fadeSeconds = 0.14f;
+
+    private bool visible;
+
+    private void OnEnable()
+    {
+        visible = false;
+        if (promptGroup != null) promptGroup.alpha = 0f;
+    }
 
     public void Show(Interactable target)
     {
-        if (panel == null) return;
-        panel.SetActive(target != null);
-        if (target == null) return;
+        visible = target != null;
+        if (!visible) return;
 
-        objectName.text = target.DisplayName.ToUpperInvariant();
         keycap.SetActive(target.CanInteract);
         actionText.text = target.ActionText;
-        actionText.color = target.IsLocked ? lockedColor : actionColor;
-        hintText.text = target.Hint;
-        hintText.gameObject.SetActive(!string.IsNullOrEmpty(target.Hint));
+        string hint = target.Hint;
+        hintText.text = hint;
+        hintText.gameObject.SetActive(!string.IsNullOrEmpty(hint));
+    }
+
+    private void LateUpdate()
+    {
+        if (promptGroup == null) return;
+
+        float targetAlpha = visible ? 1f : 0f;
+        promptGroup.alpha = fadeSeconds > 0f
+            ? Mathf.MoveTowards(promptGroup.alpha, targetAlpha, Time.unscaledDeltaTime / fadeSeconds)
+            : targetAlpha;
     }
 }
