@@ -11,6 +11,10 @@ public sealed class FirstPersonAttack : MonoBehaviour
     [SerializeField] private GameObject equippedWeaponVisual;
     [SerializeField, Min(1)] private int damage = 25;
     [SerializeField, Min(0.1f)] private float attackRange = 2f;
+    [SerializeField, Range(0f, 0.99f), Tooltip("Fraction of attack range that deals full damage.")]
+    private float fullDamageRangeFraction = 0.5f;
+    [SerializeField, Range(0f, 1f), Tooltip("Fraction of base damage dealt at maximum reach. Hits deal at least 1 damage.")]
+    private float maxRangeDamageMultiplier = 0.4f;
     [SerializeField, Range(0f, 1f)] private float impactTime = 0.35f;
 
     private static readonly int Relax = Animator.StringToHash("ArmsRig|relax");
@@ -18,6 +22,7 @@ public sealed class FirstPersonAttack : MonoBehaviour
     private static readonly int KnifeIdle = Animator.StringToHash("ArmsRig|knife_idle");
     private static readonly int KnifeHit = Animator.StringToHash("ArmsRig|knife_hit_01");
     private static readonly int Equip = Animator.StringToHash("Equip");
+    private static readonly int Unequip = Animator.StringToHash("Unequip");
     private static readonly int Attack = Animator.StringToHash("Attack");
     private bool impactPending;
 
@@ -36,9 +41,11 @@ public sealed class FirstPersonAttack : MonoBehaviour
         }
 
         if (transitioning || Cursor.lockState != CursorLockMode.Locked || !Application.isFocused) return;
-        ReadInput(out bool equipPressed, out bool attackPressed);
-        if (equipPressed && state.shortNameHash == Relax)
+        ReadInput(out bool toggleWeaponPressed, out bool attackPressed);
+        if (toggleWeaponPressed && state.shortNameHash == Relax)
             armsAnimator.SetTrigger(Equip);
+        else if (toggleWeaponPressed && state.shortNameHash == KnifeIdle)
+            armsAnimator.SetTrigger(Unequip);
         else if (attackPressed && state.shortNameHash == KnifeIdle)
         {
             impactPending = true;
@@ -80,19 +87,24 @@ public sealed class FirstPersonAttack : MonoBehaviour
             closestDistance = hit.distance;
             victim = health;
         }
-        if (victim != null) victim.TakeDamage(damage);
+        if (victim == null) return;
+
+        float fullDamageRange = attackRange * fullDamageRangeFraction;
+        float falloff = Mathf.InverseLerp(fullDamageRange, attackRange, closestDistance);
+        float scaledDamage = damage * Mathf.Lerp(1f, maxRangeDamageMultiplier, falloff);
+        victim.TakeDamage(Mathf.Max(1, Mathf.RoundToInt(scaledDamage)));
     }
 
-    private static void ReadInput(out bool equipPressed, out bool attackPressed)
+    private static void ReadInput(out bool toggleWeaponPressed, out bool attackPressed)
     {
 #if ENABLE_INPUT_SYSTEM
-        equipPressed = Keyboard.current?.rKey.wasPressedThisFrame ?? false;
+        toggleWeaponPressed = Keyboard.current?.rKey.wasPressedThisFrame ?? false;
         attackPressed = Mouse.current?.leftButton.wasPressedThisFrame ?? false;
 #elif ENABLE_LEGACY_INPUT_MANAGER
-        equipPressed = Input.GetKeyDown(KeyCode.R);
+        toggleWeaponPressed = Input.GetKeyDown(KeyCode.R);
         attackPressed = Input.GetMouseButtonDown(0);
 #else
-        equipPressed = attackPressed = false;
+        toggleWeaponPressed = attackPressed = false;
 #endif
     }
 }
