@@ -9,6 +9,7 @@ public sealed class FirstPersonAttack : MonoBehaviour
     [SerializeField] private Animator armsAnimator;
     [SerializeField] private Camera playerCamera;
     [SerializeField] private GameObject equippedWeaponVisual;
+    [SerializeField, Min(0f)] private float daggerStaminaCost = 10f;
     [SerializeField, Min(1)] private int damage = 25;
     [SerializeField, Min(0.1f)] private float attackRange = 2f;
     [SerializeField, Range(0f, 0.99f), Tooltip("Fraction of attack range that deals full damage.")]
@@ -25,6 +26,12 @@ public sealed class FirstPersonAttack : MonoBehaviour
     private static readonly int Unequip = Animator.StringToHash("Unequip");
     private static readonly int Attack = Animator.StringToHash("Attack");
     private bool impactPending;
+    private PlayerStamina stamina;
+
+    private void Awake()
+    {
+        stamina = GetComponent<PlayerStamina>();
+    }
 
     private void Update()
     {
@@ -48,6 +55,8 @@ public sealed class FirstPersonAttack : MonoBehaviour
             armsAnimator.SetTrigger(Unequip);
         else if (attackPressed && state.shortNameHash == KnifeIdle)
         {
+            if (stamina != null && !stamina.TrySpend(daggerStaminaCost)) return;
+
             impactPending = true;
             armsAnimator.SetTrigger(Attack);
         }
