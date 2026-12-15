@@ -14,10 +14,15 @@ public class EnemyChase : MonoBehaviour
     [SerializeField, Min(0.1f)] private float targetSampleRadius = 2f;
     private NavMeshAgent agent;
     private float nextRepath;
+    private EnemyPoise poise;
 
     public Transform Target { get => target; set => target = value; }
 
-    private void Awake() => agent = GetComponent<NavMeshAgent>();
+    private void Awake()
+    {
+        agent = GetComponent<NavMeshAgent>();
+        poise = GetComponent<EnemyPoise>();
+    }
 
     private void Start()
     {
@@ -38,7 +43,7 @@ public class EnemyChase : MonoBehaviour
     private void Update()
     {
         if (!agent.enabled || !agent.isOnNavMesh) return;
-        if (target == null || (target.position - transform.position).sqrMagnitude > detectionRadius * detectionRadius)
+        if ((poise && poise.Broken) || target == null || (target.position - transform.position).sqrMagnitude > detectionRadius * detectionRadius)
         {
             agent.isStopped = true;
             // Clear even a pending path so the enemy stops immediately on losing detection.
