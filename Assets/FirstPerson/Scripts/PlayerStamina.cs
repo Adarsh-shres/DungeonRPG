@@ -10,6 +10,7 @@ public sealed class PlayerStamina : MonoBehaviour
     [SerializeField] private Image staminaFill;
 
     public float Current { get; private set; }
+    public float Fraction => Current / maxStamina;
     private float recoverAt;
 
     private void Awake()
@@ -37,6 +38,6 @@ public sealed class PlayerStamina : MonoBehaviour
     private void SetStamina(float value)
     {
         Current = value;
-        if (staminaFill != null) staminaFill.fillAmount = Current / maxStamina;
+        if (staminaFill != null) staminaFill.fillAmount = Fraction;
     }
 }

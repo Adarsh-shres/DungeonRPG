@@ -16,10 +16,14 @@ public class FirstPersonController : MonoBehaviour
     [Header("Movement")]
     [SerializeField, Min(0f)] private float walkSpeed = 4f;
     [SerializeField, Min(0f)] private float sprintSpeed = 7f;
+    [SerializeField, Min(0f)] private float sprintStaminaPerSecond = 12f;
+    [SerializeField, Range(0.01f, 1f)] private float sprintResumeFraction = 0.2f;
     [SerializeField, Min(0f)] private float jumpHeight = 1.2f;
     [SerializeField] private float gravity = -20f;
 
     private CharacterController controller;
+    private PlayerStamina stamina;
+    private bool sprintExhausted;
     private Quaternion initialCameraRotation;
     private float pitch;
     private float verticalSpeed;
@@ -38,6 +42,7 @@ public class FirstPersonController : MonoBehaviour
     private void Awake()
     {
         controller = GetComponent<CharacterController>();
+        stamina = GetComponent<PlayerStamina>();
         if (playerCamera == null)
         {
             Camera childCamera = GetComponentInChildren<Camera>();
@@ -102,9 +107,27 @@ public class FirstPersonController : MonoBehaviour
         verticalSpeed += downwardGravity * Time.deltaTime;
         Vector2 clampedMove = Vector2.ClampMagnitude(move, 1f);
         Vector3 direction = transform.right * clampedMove.x + transform.forward * clampedMove.y;
+
+        bool usesStamina = stamina != null && sprintStaminaPerSecond > 0f;
+        if (usesStamina)
+        {
+            if (stamina.Current <= 0f) sprintExhausted = true;
+            else if (stamina.Fraction >= sprintResumeFraction) sprintExhausted = false;
+            sprint &= !sprintExhausted;
+        }
+
         Vector3 velocity = direction * (sprint ? sprintSpeed : walkSpeed);
         velocity.y = verticalSpeed;
         CollisionFlags collisions = controller.Move(velocity * Time.deltaTime);
+
+        // Only charge for movement along the requested direction, even against a wall.
+        if (sprint && usesStamina && Vector3.Dot(controller.velocity, direction) > 0.01f)
+        {
+            float cost = Mathf.Min(stamina.Current, sprintStaminaPerSecond * Time.deltaTime);
+            stamina.TrySpend(cost);
+            if (stamina.Current <= 0f) sprintExhausted = true;
+        }
+
         if ((collisions & CollisionFlags.Above) != 0 && verticalSpeed > 0f)
             verticalSpeed = 0f;
     }
