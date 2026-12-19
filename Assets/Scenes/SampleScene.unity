@@ -1502,6 +1502,7 @@ GameObject:
   - component: {fileID: 1823315031}
   - component: {fileID: 1823315032}
   - component: {fileID: 1823315033}
+  - component: {fileID: 1823315034}
   m_Layer: 0
   m_Name: Crypt Warden
   m_TagString: Untagged
@@ -1563,6 +1564,22 @@ Transform:
   - {fileID: 1539042267}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1823315034
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1823315025}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9bb7df72c74d424798ffedbd218e332d, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::WardenAttackAnimation
+  model: {fileID: 1539042267}
+  chop: {fileID: 7400000, guid: 954b042029f55044f98159fa5d22bf6b, type: 2}
+  reach: 2.1
+  recovery: 1.2
 --- !u!114 &1823315029
 MonoBehaviour:
   m_ObjectHideFlags: 0

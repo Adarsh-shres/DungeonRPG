@@ -1,0 +1,8 @@
+Warden Chop.anim
+Adapted from 1H_Melee_Attack_Chop in Skeleton_Warrior.fbx
+KayKit Character Pack - Skeletons 1.0 by Kay Lousberg
+CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Skeletons-1.0/blob/main/addons/kaykit_character_pack_skeletons/Characters/fbx/Skeleton_Warrior.fbx
+https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Skeletons-1.0/blob/main/LICENSE.txt
+
+Retargeted spine and right arm rotations onto the Crypt Warden Generic rig, aligned the sword with the weapon socket and blended the endpoints to the Warden rest pose. No root motion.
