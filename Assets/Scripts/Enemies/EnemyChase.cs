@@ -16,6 +16,18 @@ public class EnemyChase : MonoBehaviour
     private float nextRepath;
     private EnemyPoise poise;
 
+    public bool AttackInProgress { get; private set; }
+
+    public void SetAttacking(bool active)
+    {
+        AttackInProgress = active;
+        if (!active || !agent || !agent.isActiveAndEnabled || !agent.isOnNavMesh) return;
+
+        agent.isStopped = true;
+        agent.velocity = Vector3.zero;
+        agent.ResetPath();
+        nextRepath = 0f;
+    }
     public Transform Target { get => target; set => target = value; }
 
     private void Awake()
@@ -43,7 +55,7 @@ public class EnemyChase : MonoBehaviour
     private void Update()
     {
         if (!agent.enabled || !agent.isOnNavMesh) return;
-        if ((poise && poise.Broken) || target == null || (target.position - transform.position).sqrMagnitude > detectionRadius * detectionRadius)
+        if (AttackInProgress || (poise && poise.Broken) || target == null || (target.position - transform.position).sqrMagnitude > detectionRadius * detectionRadius)
         {
             agent.isStopped = true;
             // Clear even a pending path so the enemy stops immediately on losing detection.
