@@ -17,6 +17,13 @@ public sealed class WardenAttackAnimation : MonoBehaviour
     [SerializeField, Range(0, 1)] private float damageStart = 0.54f;
     [SerializeField, Range(0, 1)] private float damageEnd = 0.74f;
 
+    [Header("Wind-up cue")]
+    [SerializeField] private Color cueColor = new Color(1f, 0.72f, 0.28f);
+    [SerializeField, Min(0f)] private float cueDuration = 0.46f;
+
+    private LineRenderer cue;
+    private Material cueMaterial;
+    private Texture2D cueTexture;
     private readonly Collider[] contacts = new Collider[16];
     private Transform head;
     private Quaternion headRestLocal, headRestFacing;
@@ -33,6 +40,7 @@ public sealed class WardenAttackAnimation : MonoBehaviour
     {
         chase = GetComponent<EnemyChase>();
         poise = GetComponent<EnemyPoise>();
+        CreateCue();
         if (model) head = model.Find("Crypt Warden/Hips/Spine/Head");
         if (head)
         {
@@ -97,7 +105,94 @@ public sealed class WardenAttackAnimation : MonoBehaviour
         {
             chop.SampleAnimation(model.gameObject, elapsed);
             AimHead();
+            UpdateCue(elapsed);
         }
+    }
+
+    private void CreateCue()
+    {
+        if (!sword) return;
+        Shader shader = Shader.Find("Sprites/Default");
+        if (!shader) return;
+
+        cueTexture = CreateGlowTexture();
+        cueMaterial = new Material(shader) { mainTexture = cueTexture };
+        GameObject glow = new GameObject("Sword wind-up glow");
+        glow.transform.SetParent(sword, false);
+        cue = glow.AddComponent<LineRenderer>();
+        cue.sharedMaterial = cueMaterial;
+        cue.useWorldSpace = true;
+        cue.positionCount = 2;
+        cue.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        cue.receiveShadows = false;
+        cue.enabled = false;
+    }
+
+    // Stretch a soft halo and four-point glint across the blade in one draw.
+    private static Texture2D CreateGlowTexture()
+    {
+        const int width = 256, height = 128;
+        var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
+        {
+            name = "Warden blade halo",
+            wrapMode = TextureWrapMode.Clamp
+        };
+        var pixels = new Color32[width * height];
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            float u = (x + 0.5f) / width;
+            float v = Mathf.Abs((y + 0.5f) / height - 0.5f) * 2f;
+            float dx = Mathf.Abs(u - 0.78f) * 4f;
+            float taper = Mathf.SmoothStep(0f, 1f, u * 5f)
+                * Mathf.SmoothStep(0f, 1f, (1f - u) * 4f);
+            float halo = Mathf.Exp(-v * v * 6f) * taper;
+            float core = Mathf.Exp(-v * v * 65f) * taper;
+            float flash = Mathf.Exp(-12f * (dx * dx + v * v));
+            float rays = Mathf.Pow(Mathf.Clamp01(1f - dx - v - 32f * dx * v), 2f);
+            float intensity = Mathf.Clamp01(core * 0.75f + flash + rays * 3f);
+            Color pixel = Color.Lerp(new Color(1f, 0.45f, 0.08f), Color.white, intensity);
+            pixel.a = Mathf.Clamp01(halo * 0.56f + core * 0.45f + flash * 0.6f + rays * 4f);
+            pixels[y * width + x] = pixel;
+        }
+        texture.SetPixels32(pixels);
+        texture.Apply(false, true);
+        return texture;
+    }
+
+    private void UpdateCue(float elapsed)
+    {
+        if (!cue) return;
+        // Give the player a readable preview before the earliest damaging pose.
+        float end = damageStart * chop.length - 0.045f;
+        float begin = Mathf.Max(0f, end - cueDuration);
+        cue.enabled = elapsed > begin && elapsed < end;
+        if (!cue.enabled) return;
+
+        Vector3 tip = sword.TransformPoint(bladeTip);
+        Vector3 root = sword.TransformPoint(bladeBase);
+        Vector3 center = (root + tip) * 0.5f;
+        // Lift the ribbon just off the blade surface to avoid flickering against the mesh.
+        Vector3 offset = gazeCamera ? (gazeCamera.position - center).normalized * 0.075f : Vector3.zero;
+        cue.SetPosition(0, Vector3.Lerp(root, tip, 0.02f) + offset);
+        cue.SetPosition(1, tip + (tip - root) * 0.12f + offset);
+
+        float progress = Mathf.InverseLerp(begin, end, elapsed);
+        float envelope = Mathf.SmoothStep(0f, 1f, progress / 0.22f)
+            * (1f - Mathf.SmoothStep(0f, 1f, (progress - 0.72f) / 0.28f));
+        float pulse = Mathf.Sin(progress * Mathf.PI);
+        Color glow = Color.Lerp(cueColor, Color.white, 0.85f * pulse * pulse);
+        glow.a = cueColor.a;
+        glow.a *= envelope * 0.95f;
+        cue.startColor = cue.endColor = glow;
+        cue.widthMultiplier = Mathf.Lerp(0.2f, 0.48f, pulse);
+    }
+
+    private void OnDestroy()
+    {
+        if (cue) Destroy(cue.gameObject);
+        if (cueMaterial) Destroy(cueMaterial);
+        if (cueTexture) Destroy(cueTexture);
     }
 
     private void AimHead()
@@ -143,6 +238,7 @@ public sealed class WardenAttackAnimation : MonoBehaviour
 
     private void ResetSwing()
     {
+        if (cue) cue.enabled = false;
         if (swinging && model && chop)
         {
             chop.SampleAnimation(model.gameObject, 0f);
