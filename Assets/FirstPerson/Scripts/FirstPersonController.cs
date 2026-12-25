@@ -21,6 +21,16 @@ public class FirstPersonController : MonoBehaviour
     [SerializeField, Min(0f)] private float jumpHeight = 1.2f;
     [SerializeField] private float gravity = -20f;
 
+    [Header("Dash")]
+    [SerializeField, Min(0f)] private float dashDistance = 3.5f;
+    [SerializeField, Min(0.05f)] private float dashDuration = 0.22f;
+    [SerializeField, Min(0f)] private float dashCooldown = 0.65f;
+    [SerializeField, Min(0f)] private float dashStaminaCost = 35f;
+    [SerializeField, Range(0f, 3f)] private float dashShakeDegrees = 1.1f;
+
+    private Vector3 dashDirection;
+    private float dashRemaining;
+    private float nextDashTime;
     private CharacterController controller;
     private PlayerStamina stamina;
     private bool sprintExhausted;
@@ -67,6 +77,7 @@ public class FirstPersonController : MonoBehaviour
 
     private void OnDisable()
     {
+        CancelDash();
         SetCursorLocked(false);
     }
 
@@ -78,7 +89,7 @@ public class FirstPersonController : MonoBehaviour
     private void Update()
     {
         ReadInput(out Vector2 move, out Vector2 look, out bool jump,
-            out bool sprint, out bool escape, out bool click);
+            out bool sprint, out bool dash, out bool escape, out bool click);
 
         if (escape) SetCursorLocked(false);
         else if (click && Application.isFocused) SetCursorLocked(true);
@@ -89,24 +100,45 @@ public class FirstPersonController : MonoBehaviour
             // Mouse delta is already a per-frame displacement; don't multiply by deltaTime.
             transform.Rotate(0f, look.x * mouseSensitivity, 0f);
             pitch = Mathf.Clamp(pitch - look.y * mouseSensitivity, -lookLimit, lookLimit);
-            playerCamera.localRotation = initialCameraRotation * Quaternion.Euler(pitch, 0f, 0f);
         }
         else
         {
             move = Vector2.zero;
             jump = false;
-            sprint = false;
+            sprint = dash = false;
+            CancelDash();
         }
 
-        if (!controller.enabled) return;
+        if (!controller.enabled)
+        {
+            CancelDash();
+            return;
+        }
+
+        MovePlayer(move, jump, sprint, dash);
+    }
+
+    private void MovePlayer(Vector2 move, bool jump, bool sprint, bool dash)
+    {
+        Vector2 input = Vector2.ClampMagnitude(move, 1f);
+        Vector3 direction = transform.right * input.x + transform.forward * input.y;
+        if (dash && dashRemaining <= 0f && Time.deltaTime > 0f && controller.isGrounded &&
+            Time.time >= nextDashTime && stamina && stamina.TrySpend(dashStaminaCost))
+        {
+            // Commit to the initial direction even if the player turns mid-dash.
+            dashDirection = direction.sqrMagnitude > 0f ? direction.normalized : transform.forward;
+            dashRemaining = dashDuration;
+            nextDashTime = Time.time + dashCooldown;
+        }
+
+        bool dashing = dashRemaining > 0f;
+        if (dashing) sprint = jump = false;
         float downwardGravity = -Mathf.Max(0.01f, Mathf.Abs(gravity));
         if (controller.isGrounded && verticalSpeed < 0f) verticalSpeed = -2f;
         if (controller.isGrounded && jump)
             verticalSpeed = Mathf.Sqrt(jumpHeight * -2f * downwardGravity);
 
         verticalSpeed += downwardGravity * Time.deltaTime;
-        Vector2 clampedMove = Vector2.ClampMagnitude(move, 1f);
-        Vector3 direction = transform.right * clampedMove.x + transform.forward * clampedMove.y;
 
         bool usesStamina = stamina != null && sprintStaminaPerSecond > 0f;
         if (usesStamina)
@@ -116,9 +148,21 @@ public class FirstPersonController : MonoBehaviour
             sprint &= !sprintExhausted;
         }
 
-        Vector3 velocity = direction * (sprint ? sprintSpeed : walkSpeed);
-        velocity.y = verticalSpeed;
-        CollisionFlags collisions = controller.Move(velocity * Time.deltaTime);
+        Vector3 displacement = direction * ((sprint ? sprintSpeed : walkSpeed) * Time.deltaTime);
+        float roll = 0f;
+        if (dashing)
+        {
+            // Integrate an ease-out curve so the last partial frame cannot overshoot.
+            float before = dashRemaining / dashDuration;
+            dashRemaining = Mathf.Max(0f, dashRemaining - Time.deltaTime);
+            float after = dashRemaining / dashDuration;
+            displacement = dashDirection * (dashDistance * (before * before - after * after));
+            roll = dashShakeDegrees * after * Mathf.Sin((1f - after) * 4f * Mathf.PI);
+        }
+
+        playerCamera.localRotation = initialCameraRotation * Quaternion.Euler(pitch, 0f, roll);
+        displacement.y = verticalSpeed * Time.deltaTime;
+        CollisionFlags collisions = controller.Move(displacement);
 
         // Only charge for movement along the requested direction, even against a wall.
         if (sprint && usesStamina && Vector3.Dot(controller.velocity, direction) > 0.01f)
@@ -132,6 +176,13 @@ public class FirstPersonController : MonoBehaviour
             verticalSpeed = 0f;
     }
 
+    private void CancelDash()
+    {
+        if (dashRemaining <= 0f) return;
+        dashRemaining = 0f;
+        if (playerCamera) playerCamera.localRotation = initialCameraRotation * Quaternion.Euler(pitch, 0f, 0f);
+    }
+
     private static void SetCursorLocked(bool locked)
     {
         Cursor.lockState = locked ? CursorLockMode.Locked : CursorLockMode.None;
@@ -139,11 +190,11 @@ public class FirstPersonController : MonoBehaviour
     }
 
     private static void ReadInput(out Vector2 move, out Vector2 look,
-        out bool jump, out bool sprint, out bool escape, out bool click)
+        out bool jump, out bool sprint, out bool dash, out bool escape, out bool click)
     {
         move = Vector2.zero;
         look = Vector2.zero;
-        jump = sprint = escape = click = false;
+        jump = sprint = dash = escape = click = false;
 #if ENABLE_INPUT_SYSTEM
         Keyboard keyboard = Keyboard.current;
         Mouse mouse = Mouse.current;
@@ -155,6 +206,7 @@ public class FirstPersonController : MonoBehaviour
                    - ((keyboard.sKey.isPressed || keyboard.downArrowKey.isPressed) ? 1f : 0f);
             jump = keyboard.spaceKey.wasPressedThisFrame;
             sprint = keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed;
+            dash = keyboard.leftCtrlKey.wasPressedThisFrame;
             escape = keyboard.escapeKey.wasPressedThisFrame;
         }
         if (mouse != null)
@@ -171,6 +223,7 @@ public class FirstPersonController : MonoBehaviour
         look = new Vector2(Input.GetAxisRaw("Mouse X"), Input.GetAxisRaw("Mouse Y")) * 20f;
         jump = Input.GetKeyDown(KeyCode.Space);
         sprint = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+        dash = Input.GetKeyDown(KeyCode.LeftControl);
         escape = Input.GetKeyDown(KeyCode.Escape);
         click = Input.GetMouseButtonDown(0);
 #endif
