@@ -78,6 +78,7 @@ public sealed class FirstPersonAttack : MonoBehaviour
         aim.origin = playerCamera.transform.position;
         float closestDistance = attackRange;
         EnemyHealth victim = null;
+        RaycastHit contact = default;
         foreach (RaycastHit hit in Physics.RaycastAll(aim, attackRange, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide))
         {
             Collider collider = hit.collider;
@@ -86,13 +87,14 @@ public sealed class FirstPersonAttack : MonoBehaviour
             if (collider.isTrigger && health == null) continue;
             closestDistance = hit.distance;
             victim = health;
+            contact = hit;
         }
         if (victim == null) return;
 
         float fullDamageRange = attackRange * fullDamageRangeFraction;
         float falloff = Mathf.InverseLerp(fullDamageRange, attackRange, closestDistance);
         float scaledDamage = damage * Mathf.Lerp(1f, maxRangeDamageMultiplier, falloff);
-        victim.TakeDamage(Mathf.Max(1, Mathf.RoundToInt(scaledDamage)));
+        victim.TakeDamageAt(Mathf.Max(1, Mathf.RoundToInt(scaledDamage)), contact.point, contact.normal);
     }
 
     private static void ReadInput(out bool toggleWeaponPressed, out bool attackPressed)
