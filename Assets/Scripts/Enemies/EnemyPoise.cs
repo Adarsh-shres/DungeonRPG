@@ -5,6 +5,7 @@ public sealed class EnemyPoise : MonoBehaviour
 {
     [SerializeField, Min(1)] float capacity = 100;
     [SerializeField, Min(1)] float pressurePerHit = 35;
+    [SerializeField, Min(1)] float pressurePerParry = 80;
     [SerializeField, Min(0)] float recoveryDelay = 1.6f;
     [SerializeField, Min(0)] float recoveryRate = 26;
     [SerializeField, Min(.1f)] float staggerDuration = 1.8f;
@@ -33,9 +34,16 @@ public sealed class EnemyPoise : MonoBehaviour
 
     void Hit(EnemyHealth.DamageResult hit)
     {
+        AddPressure(pressurePerHit * (hit.IsCritical ? 1.5f : 1));
+    }
+
+    public void ApplyParryPressure() => AddPressure(pressurePerParry);
+
+    private void AddPressure(float amount)
+    {
         if (Broken || health.CurrentHealth <= 0) return;
         delay = recoveryDelay;
-        pressure += pressurePerHit * (hit.IsCritical ? 1.5f : 1);
+        pressure += amount;
         if (pressure >= capacity)
         {
             remaining = staggerDuration;

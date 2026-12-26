@@ -6,7 +6,7 @@ internal sealed class EnemyHitCue : MonoBehaviour
 {
     private Material material;
 
-    public static void Play(Vector3 point, Vector3 normal)
+    public static void Play(Vector3 point, Vector3 normal, bool parry = false)
     {
         Shader shader = Shader.Find("Sprites/Default");
         if (shader == null) return;
@@ -25,14 +25,21 @@ internal sealed class EnemyHitCue : MonoBehaviour
         main.startSpeed = new ParticleSystem.MinMaxCurve(0.9f, 2.1f);
         main.startSize = new ParticleSystem.MinMaxCurve(0.019f, 0.035f);
         main.startColor = new ParticleSystem.MinMaxGradient(
-            new Color(1f, 0.56f, 0.23f), new Color(1f, 0.94f, 0.75f));
+            parry ? new Color(1f, 0.76f, 0.33f) : new Color(1f, 0.56f, 0.23f),
+            new Color(1f, 0.94f, 0.75f));
+        if (parry)
+        {
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.15f, 0.23f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.007f, 0.013f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(1.3f, 2.8f);
+        }
         main.gravityModifier = 0.3f;
         main.simulationSpace = ParticleSystemSimulationSpace.World;
         main.stopAction = ParticleSystemStopAction.Destroy;
 
         var emission = particles.emission;
         emission.rateOverTime = 0f;
-        emission.SetBursts(new[] { new ParticleSystem.Burst(0f, (short)12) });
+        emission.SetBursts(new[] { new ParticleSystem.Burst(0f, (short)(parry ? 22 : 12)) });
 
         var shape = particles.shape;
         shape.shapeType = ParticleSystemShapeType.Cone;
@@ -52,7 +59,7 @@ internal sealed class EnemyHitCue : MonoBehaviour
         renderer.sharedMaterial = cue.material;
         renderer.renderMode = ParticleSystemRenderMode.Stretch;
         renderer.lengthScale = 2f;
-        renderer.velocityScale = 0.04f;
+        renderer.velocityScale = parry ? 0.012f : 0.04f;
         renderer.shadowCastingMode = ShadowCastingMode.Off;
         renderer.receiveShadows = false;
         particles.Play();

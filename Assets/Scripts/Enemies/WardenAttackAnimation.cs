@@ -35,6 +35,9 @@ public sealed class WardenAttackAnimation : MonoBehaviour
     private EnemyPoise poise;
     private bool swinging;
     private float started, ready;
+    private const float DeflectDuration = 0.28f;
+    private float deflectStarted = float.NegativeInfinity;
+    private float deflectPose;
 
     private void Awake()
     {
@@ -52,7 +55,26 @@ public sealed class WardenAttackAnimation : MonoBehaviour
     private void LateUpdate()
     {
         if (!model || !chop) return;
-        if ((poise && poise.Broken) || !chase.isActiveAndEnabled || !chase.Target)
+        if (!chase.isActiveAndEnabled || !chase.Target)
+        {
+            ResetSwing();
+            return;
+        }
+
+        if (deflectPose > 0f)
+        {
+            float progress = (Time.time - deflectStarted) / DeflectDuration;
+            if (progress >= 1f) ResetSwing();
+            else
+            {
+                // Ease the blade back from the contact pose without sampling damage again.
+                chop.SampleAnimation(model.gameObject, deflectPose * (1f - Mathf.SmoothStep(0f, 1f, progress)));
+                AimHead();
+            }
+            return;
+        }
+
+        if (poise && poise.Broken)
         {
             ResetSwing();
             return;
@@ -95,8 +117,9 @@ public sealed class WardenAttackAnimation : MonoBehaviour
             int steps = Mathf.CeilToInt((to - from) * 90f);
             for (int i = 1; i <= steps && !hitThisSwing; i++)
             {
-                chop.SampleAnimation(model.gameObject, Mathf.Lerp(from, to, (float)i / steps));
-                CheckBlade();
+                float sample = Mathf.Lerp(from, to, (float)i / steps);
+                chop.SampleAnimation(model.gameObject, sample);
+                if (CheckBlade(sample)) return;
             }
         }
         lastSample = elapsed;
@@ -212,7 +235,7 @@ public sealed class WardenAttackAnimation : MonoBehaviour
         head.rotation = Quaternion.RotateTowards(committedFacing, look, 30f) * headRestFacing;
     }
 
-    private void CheckBlade()
+    private bool CheckBlade(float sample)
     {
         Vector3 start = sword.TransformPoint(bladeBase);
         Vector3 end = sword.TransformPoint(bladeTip);
@@ -220,18 +243,34 @@ public sealed class WardenAttackAnimation : MonoBehaviour
             Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
         for (int i = 0; i < count; i++)
         {
-            if (!contacts[i].transform.IsChildOf(chase.Target)) continue;
-            if (!chase.Target.TryGetComponent(out PlayerHealth health)) continue;
+            Collider contact = contacts[i];
+            if (!contact.transform.IsChildOf(chase.Target)) continue;
+            if (!chase.Target.TryGetComponent(out PlayerHealth health) || health.CurrentHealth <= 0) continue;
 
             Vector3 chest = transform.position + Vector3.up;
             if (Physics.Linecast(chest, chase.Target.position + Vector3.up, out RaycastHit block,
                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)
-                && !block.transform.IsChildOf(chase.Target)) return;
+                && !block.transform.IsChildOf(chase.Target)) return false;
 
             hitThisSwing = true;
+            if (chase.Target.TryGetComponent(out FirstPersonAttack fighter) && fighter.TryParry(transform.position))
+            {
+                if (cue) cue.enabled = false;
+                deflectPose = Mathf.Max(0.001f, sample);
+                deflectStarted = Time.time;
+                if (poise) poise.ApplyParryPressure();
+
+                Vector3 blade = end - start;
+                float along = Mathf.Clamp01(Vector3.Dot(contact.bounds.center - start, blade)
+                    / Mathf.Max(0.0001f, blade.sqrMagnitude));
+                fighter.ShowParryClash(start + blade * along);
+                return true;
+            }
+
             health.TakeDamage(damage);
-            return;
+            return false;
         }
+        return false;
     }
 
     private void OnDisable() => ResetSwing();
@@ -246,5 +285,6 @@ public sealed class WardenAttackAnimation : MonoBehaviour
         }
         if (chase) chase.SetAttacking(false);
         swinging = false;
+        deflectPose = 0f;
     }
 }

@@ -17,6 +17,20 @@ public sealed class FirstPersonAttack : MonoBehaviour
     private float maxRangeDamageMultiplier = 0.4f;
     [SerializeField, Range(0f, 1f)] private float impactTime = 0.35f;
 
+    [Header("Dagger parry")]
+    [SerializeField, Min(0f)] private float parryStaminaCost = 15f;
+    [SerializeField, Range(0.06f, 0.38f)] private float parryWindow = 0.18f;
+    [SerializeField, Range(0f, 90f)] private float parryFacingAngle = 65f;
+
+    private const float ParryStartup = 0.06f;
+    private const float ParryDuration = 0.48f;
+    private float parryStarted = float.NegativeInfinity;
+    private float parryContact = float.NegativeInfinity;
+    private Transform parryPivot;
+    private Vector3 restPosition;
+    private Quaternion restRotation;
+    private bool parryPoseApplied;
+
     private static readonly int Relax = Animator.StringToHash("ArmsRig|relax");
     private static readonly int KnifeDraw = Animator.StringToHash("ArmsRig|knife_draw");
     private static readonly int KnifeIdle = Animator.StringToHash("ArmsRig|knife_idle");
@@ -25,6 +39,19 @@ public sealed class FirstPersonAttack : MonoBehaviour
     private static readonly int Unequip = Animator.StringToHash("Unequip");
     private static readonly int Attack = Animator.StringToHash("Attack");
     private bool impactPending;
+    private PlayerStamina stamina;
+
+    private void Awake()
+    {
+        stamina = GetComponent<PlayerStamina>();
+        if (armsAnimator && playerCamera && armsAnimator.transform.IsChildOf(playerCamera.transform))
+        {
+            parryPivot = armsAnimator.transform.parent == playerCamera.transform
+                ? armsAnimator.transform : armsAnimator.transform.parent;
+            restPosition = parryPivot.localPosition;
+            restRotation = parryPivot.localRotation;
+        }
+    }
 
     private void Update()
     {
@@ -41,7 +68,16 @@ public sealed class FirstPersonAttack : MonoBehaviour
         }
 
         if (transitioning || Cursor.lockState != CursorLockMode.Locked || !Application.isFocused) return;
-        ReadInput(out bool toggleWeaponPressed, out bool attackPressed);
+        float elapsed = Time.time - parryStarted;
+        if (elapsed < ParryDuration) return;
+
+        ReadInput(out bool toggleWeaponPressed, out bool attackPressed, out bool parryPressed);
+        if (parryPressed && state.shortNameHash == KnifeIdle)
+        {
+            BeginParry();
+            return;
+        }
+
         if (toggleWeaponPressed && state.shortNameHash == Relax)
             armsAnimator.SetTrigger(Equip);
         else if (toggleWeaponPressed && state.shortNameHash == KnifeIdle)
@@ -55,6 +91,7 @@ public sealed class FirstPersonAttack : MonoBehaviour
 
     private void LateUpdate()
     {
+        UpdateParryPose();
         if (equippedWeaponVisual == null || armsAnimator == null || !armsAnimator.isActiveAndEnabled) return;
 
         int state = armsAnimator.GetCurrentAnimatorStateInfo(0).shortNameHash;
@@ -68,7 +105,87 @@ public sealed class FirstPersonAttack : MonoBehaviour
     private void OnDisable()
     {
         impactPending = false;
+        CancelParry();
         if (equippedWeaponVisual != null) equippedWeaponVisual.SetActive(false);
+    }
+
+    private void OnApplicationFocus(bool focused)
+    {
+        if (!focused) CancelParry();
+    }
+
+    private void BeginParry()
+    {
+        if (stamina != null && !stamina.TrySpend(parryStaminaCost)) return;
+        parryStarted = Time.time;
+        parryContact = float.NegativeInfinity;
+    }
+
+    private void CancelParry()
+    {
+        parryStarted = parryContact = float.NegativeInfinity;
+        RestoreParryPose();
+    }
+
+    public bool TryParry(Vector3 attackerPosition)
+    {
+        if (!isActiveAndEnabled || !armsAnimator || !armsAnimator.isActiveAndEnabled || !playerCamera)
+            return false;
+
+        float elapsed = Time.time - parryStarted;
+        if (elapsed < ParryStartup || elapsed > ParryStartup + parryWindow
+            || parryContact >= parryStarted
+            || armsAnimator.GetCurrentAnimatorStateInfo(0).shortNameHash != KnifeIdle) return false;
+
+        Vector3 forward = Vector3.ProjectOnPlane(playerCamera.transform.forward, Vector3.up);
+        Vector3 towardAttacker = Vector3.ProjectOnPlane(attackerPosition - transform.position, Vector3.up);
+        if (Vector3.Angle(forward, towardAttacker) > parryFacingAngle) return false;
+
+        parryContact = Time.time;
+        return true;
+    }
+
+    public void ShowParryClash(Vector3 contact)
+    {
+        // A sword can enter the capsule outside the camera frame. Keep the cue readable.
+        Vector3 viewport = playerCamera.WorldToViewportPoint(contact);
+        viewport.x = Mathf.Clamp(viewport.x, 0.32f, 0.68f);
+        viewport.y = Mathf.Clamp(viewport.y, 0.43f, 0.64f);
+        viewport.z = Mathf.Clamp(viewport.z, 0.78f, 1.4f);
+        Vector3 point = playerCamera.ViewportToWorldPoint(viewport);
+        Vector3 towardCamera = (playerCamera.transform.position - point).normalized;
+        EnemyHitCue.Play(point, towardCamera, parry: true);
+    }
+
+    private void UpdateParryPose()
+    {
+        if (!parryPivot) return;
+
+        float elapsed = Time.time - parryStarted;
+        if (elapsed >= ParryDuration)
+        {
+            RestoreParryPose();
+            return;
+        }
+
+        float lift = Mathf.SmoothStep(0f, 1f, elapsed / ParryStartup);
+        float release = Mathf.SmoothStep(0f, 1f, (elapsed - 0.20f) / (ParryDuration - 0.20f));
+        float pose = lift * (1f - release);
+        float kickTime = Mathf.Clamp01((Time.time - parryContact) / 0.15f);
+        float recoil = Mathf.Sin(kickTime * Mathf.PI) * (1f - kickTime);
+
+        parryPivot.localPosition = restPosition + new Vector3(0.015f, 0.075f, -0.025f) * pose
+            + Vector3.back * (0.09f * recoil);
+        parryPivot.localRotation = restRotation * Quaternion.Euler(
+            -4f * pose - 6f * recoil, -6f * pose, 10f * pose + 9f * recoil);
+        parryPoseApplied = true;
+    }
+
+    private void RestoreParryPose()
+    {
+        if (!parryPoseApplied || !parryPivot) return;
+        parryPivot.SetLocalPositionAndRotation(restPosition, restRotation);
+        parryPoseApplied = false;
     }
 
     private void ApplyHit()
@@ -97,16 +214,18 @@ public sealed class FirstPersonAttack : MonoBehaviour
         victim.TakeDamageAt(Mathf.Max(1, Mathf.RoundToInt(scaledDamage)), contact.point, contact.normal);
     }
 
-    private static void ReadInput(out bool toggleWeaponPressed, out bool attackPressed)
+    private static void ReadInput(out bool toggleWeaponPressed, out bool attackPressed, out bool parryPressed)
     {
 #if ENABLE_INPUT_SYSTEM
         toggleWeaponPressed = Keyboard.current?.rKey.wasPressedThisFrame ?? false;
         attackPressed = Mouse.current?.leftButton.wasPressedThisFrame ?? false;
+        parryPressed = Mouse.current?.rightButton.wasPressedThisFrame ?? false;
 #elif ENABLE_LEGACY_INPUT_MANAGER
         toggleWeaponPressed = Input.GetKeyDown(KeyCode.R);
         attackPressed = Input.GetMouseButtonDown(0);
+        parryPressed = Input.GetMouseButtonDown(1);
 #else
-        toggleWeaponPressed = attackPressed = false;
+        toggleWeaponPressed = attackPressed = parryPressed = false;
 #endif
     }
 }
