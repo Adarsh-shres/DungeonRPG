@@ -1,10 +1,12 @@
 using UnityEngine;
 
-[DisallowMultipleComponent, RequireComponent(typeof(EnemyChase))]
+[DisallowMultipleComponent, RequireComponent(typeof(EnemyStateMachine))]
 public sealed class WardenAttackAnimation : MonoBehaviour
 {
     [SerializeField] private Transform model;
     [SerializeField] private AnimationClip chop;
+    [SerializeField] private AnimationClip followUp;
+    [SerializeField] private WardenMotion motion = new WardenMotion();
     [SerializeField, Min(0f)] private float reach = 1.9f;
     [SerializeField, Min(0f)] private float recovery = 1.2f;
 
@@ -31,19 +33,28 @@ public sealed class WardenAttackAnimation : MonoBehaviour
     private Quaternion committedFacing;
     private float lastSample;
     private bool hitThisSwing;
-    private EnemyChase chase;
+    private EnemyStateMachine chase;
     private EnemyPoise poise;
     private bool swinging;
-    private float started, ready;
+    private float started;
+    private AnimationClip strike;
+
+    public float Reach => reach;
+    public float Recovery => recovery;
+    public bool Configured => model && chop && sword;
+    public bool Swinging => swinging;
+    public bool CanFollowUp => followUp && !parried;
+    private bool parried;
     private const float DeflectDuration = 0.28f;
     private float deflectStarted = float.NegativeInfinity;
     private float deflectPose;
 
     private void Awake()
     {
-        chase = GetComponent<EnemyChase>();
+        chase = GetComponent<EnemyStateMachine>();
         poise = GetComponent<EnemyPoise>();
         CreateCue();
+        if (model) motion.Bind(model);
         if (model) head = model.Find("Crypt Warden/Hips/Spine/Head");
         if (head)
         {
@@ -52,15 +63,42 @@ public sealed class WardenAttackAnimation : MonoBehaviour
         }
     }
 
+    // Only the FSM starts an attack. Lock facing for the full arc so the player can dodge.
+    public void BeginSwing(bool second)
+    {
+        motion.BeginStrike();
+        strike = second ? followUp : chop;
+        Vector3 direction = Vector3.ProjectOnPlane(chase.Target.position - transform.position, Vector3.up);
+        committedFacing = direction.sqrMagnitude > 0.0001f ? Quaternion.LookRotation(direction) : transform.rotation;
+        transform.rotation = committedFacing;
+        swinging = true;
+        parried = hitThisSwing = false;
+        lastSample = 0f;
+        started = Time.time;
+    }
+
     private void LateUpdate()
     {
-        if (!model || !chop) return;
-        if (!chase.isActiveAndEnabled || !chase.Target)
+        if (!model || !chase.isActiveAndEnabled) return;
+        if (poise && poise.Broken)
         {
-            ResetSwing();
+            CancelSwing();
+            return;
+        }
+        if (!swinging)
+        {
+            motion.Tick(chase);
+            return;
+        }
+        if (!chase.Target || !chase.Target.gameObject.activeInHierarchy)
+        {
+            CancelSwing();
             return;
         }
 
+        // The chop only keys four joints. Restore the base before each sample
+        // so unkeyed feet and the shield blend out of the previous stride.
+        if (strike == chop) motion.ResetPose();
         if (deflectPose > 0f)
         {
             float progress = (Time.time - deflectStarted) / DeflectDuration;
@@ -68,65 +106,33 @@ public sealed class WardenAttackAnimation : MonoBehaviour
             else
             {
                 // Ease the blade back from the contact pose without sampling damage again.
-                chop.SampleAnimation(model.gameObject, deflectPose * (1f - Mathf.SmoothStep(0f, 1f, progress)));
+                strike.SampleAnimation(model.gameObject, deflectPose * (1f - Mathf.SmoothStep(0f, 1f, progress)));
                 AimHead();
             }
             return;
         }
 
-        if (poise && poise.Broken)
-        {
-            ResetSwing();
-            return;
-        }
-
-        if (!swinging)
-        {
-
-            Vector3 delta = chase.Target.position - transform.position;
-            if (delta.sqrMagnitude > reach * reach) return;
-            Vector3 flat = Vector3.ProjectOnPlane(delta, Vector3.up);
-            if (flat.sqrMagnitude < 0.001f) return;
-
-            Quaternion aim = Quaternion.LookRotation(flat);
-            transform.rotation = Quaternion.RotateTowards(transform.rotation, aim, 360f * Time.deltaTime);
-            if (Time.time < ready || Quaternion.Angle(transform.rotation, aim) > 2f) return;
-
-            Vector3 origin = transform.position + Vector3.up;
-            if (Physics.Raycast(origin, delta.normalized, out RaycastHit hit, delta.magnitude,
-                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)
-                && !hit.transform.IsChildOf(chase.Target)) return;
-
-            swinging = true;
-            committedFacing = aim;
-            chase.SetAttacking(true);
-            lastSample = 0f;
-            hitThisSwing = false;
-            started = Time.time;
-            ready = started + chop.length + recovery;
-        }
-
-        // The clip only drives the upper body. Navigation and poise own the roots.
         transform.rotation = committedFacing;
         float elapsed = Time.time - started;
         // Sample intermediate poses so a low frame rate cannot skip the downswing.
-        float from = Mathf.Max(lastSample, damageStart * chop.length);
-        float to = Mathf.Min(elapsed, damageEnd * chop.length);
+        float from = Mathf.Max(lastSample, damageStart * strike.length);
+        float to = Mathf.Min(elapsed, damageEnd * strike.length);
         if (sword && !hitThisSwing && to > from)
         {
             int steps = Mathf.CeilToInt((to - from) * 90f);
             for (int i = 1; i <= steps && !hitThisSwing; i++)
             {
                 float sample = Mathf.Lerp(from, to, (float)i / steps);
-                chop.SampleAnimation(model.gameObject, sample);
+                strike.SampleAnimation(model.gameObject, sample);
                 if (CheckBlade(sample)) return;
             }
         }
         lastSample = elapsed;
-        if (elapsed >= chop.length) ResetSwing();
+        if (elapsed >= strike.length) ResetSwing();
         else
         {
-            chop.SampleAnimation(model.gameObject, elapsed);
+            strike.SampleAnimation(model.gameObject, elapsed);
+            motion.BlendIn();
             AimHead();
             UpdateCue(elapsed);
         }
@@ -187,7 +193,7 @@ public sealed class WardenAttackAnimation : MonoBehaviour
     {
         if (!cue) return;
         // Give the player a readable preview before the earliest damaging pose.
-        float end = damageStart * chop.length - 0.045f;
+        float end = damageStart * strike.length - 0.045f;
         float begin = Mathf.Max(0f, end - cueDuration);
         cue.enabled = elapsed > begin && elapsed < end;
         if (!cue.enabled) return;
@@ -256,6 +262,7 @@ public sealed class WardenAttackAnimation : MonoBehaviour
             if (chase.Target.TryGetComponent(out FirstPersonAttack fighter) && fighter.TryParry(transform.position))
             {
                 if (cue) cue.enabled = false;
+                parried = true;
                 deflectPose = Mathf.Max(0.001f, sample);
                 deflectStarted = Time.time;
                 if (poise) poise.ApplyParryPressure();
@@ -273,17 +280,22 @@ public sealed class WardenAttackAnimation : MonoBehaviour
         return false;
     }
 
-    private void OnDisable() => ResetSwing();
+    private void OnDisable() => CancelSwing();
+
+    public void CancelSwing()
+    {
+        ResetSwing();
+        motion.ResetPose();
+    }
 
     private void ResetSwing()
     {
         if (cue) cue.enabled = false;
-        if (swinging && model && chop)
+        if (swinging && model && strike)
         {
-            chop.SampleAnimation(model.gameObject, 0f);
+            strike.SampleAnimation(model.gameObject, 0f);
             if (head) head.localRotation = headRestLocal;
         }
-        if (chase) chase.SetAttacking(false);
         swinging = false;
         deflectPose = 0f;
     }

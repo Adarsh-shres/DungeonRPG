@@ -37,7 +37,7 @@ public static class EnemySetup
         surface.overrideVoxelSize = true;
         surface.voxelSize = 0.08f;
 
-        EnemyChase enemy = Object.FindAnyObjectByType<EnemyChase>();
+        EnemyStateMachine enemy = Object.FindAnyObjectByType<EnemyStateMachine>();
         if (enemy == null)
         {
             GameObject root = new GameObject("Capsule Enemy");
@@ -72,7 +72,7 @@ public static class EnemySetup
                 AssetDatabase.CreateAsset(material, materialPath);
             }
             visual.GetComponent<Renderer>().sharedMaterial = material;
-            enemy = Undo.AddComponent<EnemyChase>(root);
+            enemy = Undo.AddComponent<EnemyStateMachine>(root);
         }
         Undo.RecordObject(enemy, "Assign chase target");
         enemy.Target = player.transform;
@@ -120,7 +120,7 @@ public static class EnemySetup
     [MenuItem("Tools/Dungeon RPG/Validate Enemy Path")]
     public static void ValidatePath()
     {
-        EnemyChase enemy = Object.FindAnyObjectByType<EnemyChase>();
+        EnemyStateMachine enemy = Object.FindAnyObjectByType<EnemyStateMachine>();
         if (enemy == null || enemy.Target == null) return;
         NavMeshPath path = new NavMeshPath();
         NavMeshAgent agent = enemy.GetComponent<NavMeshAgent>();

@@ -1523,9 +1523,16 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 75636a7b7c832ef4e8ccb56ea57f396a, type: 3}
   m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::EnemyChase
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyStateMachine
   target: {fileID: 1488232147}
-  detectionRadius: 3
+  detectionRadius: 6.5
+  fieldOfView: 135
+  nearbyRadius: 2.35
+  loseSightRadius: 9
+  searchSeconds: 3
+  patrolRadius: 2.6
+  idleSeconds: 4
+  walkSpeed: 1.18
   repathInterval: 0.2
   targetSampleRadius: 2
 --- !u!195 &1823315027
@@ -1580,7 +1587,15 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::WardenAttackAnimation
   model: {fileID: 1539042267}
   chop: {fileID: 7400000, guid: 954b042029f55044f98159fa5d22bf6b, type: 2}
-  reach: 1.9
+  followUp: {fileID: 7400000, guid: 3b0a9f7f936f01d44a450fe88717aa57, type: 2}
+  motion:
+    guard: {fileID: 7400000, guid: dda4bc49b70ee7b4e8c5a8a05c2e233d, type: 2}
+    watch: {fileID: 7400000, guid: 259db1bb42bd32147bc5a38e7a8953cb, type: 2}
+    search: {fileID: 7400000, guid: 4e8bc61e5e9807641b50b174e5622a4f, type: 2}
+    walk: {fileID: 7400000, guid: e7f55c664b2348e4dbccd6582d09e7ea, type: 2}
+    chase: {fileID: 7400000, guid: 9ec3a499aae7bce45921b68105da910c, type: 2}
+    blendTime: 0.16
+  reach: 1.85
   recovery: 1.2
   sword: {fileID: 1539042268}
   bladeBase: {x: 0.0971, y: -0.01005, z: -0.12247}
