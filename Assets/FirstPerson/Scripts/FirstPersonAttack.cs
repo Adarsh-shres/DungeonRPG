@@ -9,6 +9,13 @@ public sealed class FirstPersonAttack : MonoBehaviour
     [SerializeField] private Animator armsAnimator;
     [SerializeField] private Camera playerCamera;
     [SerializeField] private GameObject equippedWeaponVisual;
+    [SerializeField] private GameObject swordVisual;
+    [SerializeField] private GameObject daggerVisual;
+
+    private enum Weapon { Sword, Dagger }
+    private Weapon selectedWeapon = Weapon.Sword;
+    private Weapon? queuedWeapon;
+
     [SerializeField, Min(1)] private int damage = 25;
     [SerializeField, Min(0.1f)] private float attackRange = 2f;
     [SerializeField, Range(0f, 0.99f), Tooltip("Fraction of attack range that deals full damage.")]
@@ -17,7 +24,7 @@ public sealed class FirstPersonAttack : MonoBehaviour
     private float maxRangeDamageMultiplier = 0.4f;
     [SerializeField, Range(0f, 1f)] private float impactTime = 0.35f;
 
-    [Header("Dagger parry")]
+    [Header("Weapon parry")]
     [SerializeField, Min(0f)] private float parryStaminaCost = 15f;
     [SerializeField, Range(0.06f, 0.38f)] private float parryWindow = 0.18f;
     [SerializeField, Range(0f, 90f)] private float parryFacingAngle = 65f;
@@ -67,22 +74,44 @@ public sealed class FirstPersonAttack : MonoBehaviour
             ApplyHit();
         }
 
-        if (transitioning || Cursor.lockState != CursorLockMode.Locked || !Application.isFocused) return;
+        if (Cursor.lockState != CursorLockMode.Locked || !Application.isFocused)
+        {
+            queuedWeapon = null;
+            return;
+        }
+
+        ReadInput(out bool toggle, out bool attack, out bool parry);
+        HandleWeaponInput(state.shortNameHash, transitioning, ReadWeaponKey(), toggle, attack, parry);
+    }
+
+    private void HandleWeaponInput(int state, bool transitioning, Weapon? selection,
+        bool toggleWeaponPressed, bool attackPressed, bool parryPressed)
+    {
+        // Complete a swing or parry before changing the visible weapon.
+        queuedWeapon = selection ?? queuedWeapon;
+        if (transitioning) return;
         float elapsed = Time.time - parryStarted;
         if (elapsed < ParryDuration) return;
 
-        ReadInput(out bool toggleWeaponPressed, out bool attackPressed, out bool parryPressed);
-        if (parryPressed && state.shortNameHash == KnifeIdle)
+        if (queuedWeapon.HasValue && (state == Relax || state == KnifeIdle))
+        {
+            selectedWeapon = queuedWeapon.Value;
+            queuedWeapon = null;
+            if (state == Relax) armsAnimator.SetTrigger(Equip);
+            return;
+        }
+
+        if (parryPressed && state == KnifeIdle)
         {
             BeginParry();
             return;
         }
 
-        if (toggleWeaponPressed && state.shortNameHash == Relax)
+        if (toggleWeaponPressed && state == Relax)
             armsAnimator.SetTrigger(Equip);
-        else if (toggleWeaponPressed && state.shortNameHash == KnifeIdle)
+        else if (toggleWeaponPressed && state == KnifeIdle)
             armsAnimator.SetTrigger(Unequip);
-        else if (attackPressed && state.shortNameHash == KnifeIdle)
+        else if (attackPressed && state == KnifeIdle)
         {
             impactPending = true;
             armsAnimator.SetTrigger(Attack);
@@ -98,6 +127,9 @@ public sealed class FirstPersonAttack : MonoBehaviour
         bool drawing = armsAnimator.IsInTransition(0) &&
             armsAnimator.GetNextAnimatorStateInfo(0).shortNameHash == KnifeDraw;
         bool visible = drawing || state == KnifeDraw || state == KnifeIdle || state == KnifeHit;
+        bool showSword = swordVisual && (selectedWeapon == Weapon.Sword || !daggerVisual);
+        if (swordVisual && swordVisual.activeSelf != showSword) swordVisual.SetActive(showSword);
+        if (daggerVisual && daggerVisual.activeSelf == showSword) daggerVisual.SetActive(!showSword);
         if (equippedWeaponVisual.activeSelf != visible)
             equippedWeaponVisual.SetActive(visible);
     }
@@ -105,6 +137,7 @@ public sealed class FirstPersonAttack : MonoBehaviour
     private void OnDisable()
     {
         impactPending = false;
+        queuedWeapon = null;
         CancelParry();
         if (equippedWeaponVisual != null) equippedWeaponVisual.SetActive(false);
     }
@@ -212,6 +245,20 @@ public sealed class FirstPersonAttack : MonoBehaviour
         float falloff = Mathf.InverseLerp(fullDamageRange, attackRange, closestDistance);
         float scaledDamage = damage * Mathf.Lerp(1f, maxRangeDamageMultiplier, falloff);
         victim.TakeDamageAt(Mathf.Max(1, Mathf.RoundToInt(scaledDamage)), contact.point, contact.normal);
+    }
+
+    private static Weapon? ReadWeaponKey()
+    {
+#if ENABLE_INPUT_SYSTEM
+        var keys = Keyboard.current;
+        if (keys == null) return null;
+        if (keys.digit1Key.wasPressedThisFrame || keys.numpad1Key.wasPressedThisFrame) return Weapon.Sword;
+        if (keys.digit2Key.wasPressedThisFrame || keys.numpad2Key.wasPressedThisFrame) return Weapon.Dagger;
+#elif ENABLE_LEGACY_INPUT_MANAGER
+        if (Input.GetKeyDown(KeyCode.Alpha1) || Input.GetKeyDown(KeyCode.Keypad1)) return Weapon.Sword;
+        if (Input.GetKeyDown(KeyCode.Alpha2) || Input.GetKeyDown(KeyCode.Keypad2)) return Weapon.Dagger;
+#endif
+        return null;
     }
 
     private static void ReadInput(out bool toggleWeaponPressed, out bool attackPressed, out bool parryPressed)
