@@ -6,7 +6,7 @@ internal sealed class EnemyHitCue : MonoBehaviour
 {
     private Material material;
 
-    public static void Play(Vector3 point, Vector3 normal, bool parry = false)
+    public static void Play(Vector3 point, Vector3 normal, bool parry = false, bool scrape = false)
     {
         Shader shader = Shader.Find("Sprites/Default");
         if (shader == null) return;
@@ -33,13 +33,19 @@ internal sealed class EnemyHitCue : MonoBehaviour
             main.startSize = new ParticleSystem.MinMaxCurve(0.007f, 0.013f);
             main.startSpeed = new ParticleSystem.MinMaxCurve(1.3f, 2.8f);
         }
+        if (scrape)
+        {
+            main.startLifetime = new ParticleSystem.MinMaxCurve(.07f, .14f);
+            main.startSize = new ParticleSystem.MinMaxCurve(.003f, .007f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(.7f, 1.55f);
+        }
         main.gravityModifier = 0.3f;
         main.simulationSpace = ParticleSystemSimulationSpace.World;
         main.stopAction = ParticleSystemStopAction.Destroy;
 
         var emission = particles.emission;
         emission.rateOverTime = 0f;
-        emission.SetBursts(new[] { new ParticleSystem.Burst(0f, (short)(parry ? 22 : 12)) });
+        emission.SetBursts(new[] { new ParticleSystem.Burst(0f, (short)(scrape ? 9 : parry ? 22 : 12)) });
 
         var shape = particles.shape;
         shape.shapeType = ParticleSystemShapeType.Cone;

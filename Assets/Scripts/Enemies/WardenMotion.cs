@@ -84,8 +84,29 @@ public sealed class WardenMotion
         // The strikes were baked with 18 degrees of forward tilt in the
         // socket. Put that tilt in the wrist before blending so the blade
         // follows the authored swing. Keep a higher guard during locomotion.
-        if (swordHand && clip != guard && clip != watch && clip != search && clip != chase)
-            swordHand.localRotation *= Quaternion.AngleAxis(clip == walk ? -24f : 18f, Vector3.right);
+        if (swordHand && clip != guard && clip != watch && clip != search && clip != chase && clip != walk)
+            swordHand.localRotation *= Quaternion.AngleAxis(18f, Vector3.right);
+    }
+
+    // Open the elbow and silhouette the raised blade beside the head. This layer
+    // fades completely before the collision sweep starts.
+    public void WindUp(float weight, float bank)
+    {
+        if (weight <= 0 || !swordHand) return;
+        Transform arm = swordHand.parent.parent;
+        Vector3 axis = model.forward;
+        arm.rotation = Quaternion.AngleAxis(-10f * weight, axis) * arm.rotation;
+        swordHand.rotation = Quaternion.AngleAxis(bank * weight, axis) * swordHand.rotation;
+        hips.position -= model.up * (.045f * weight);
+    }
+
+    // Add a sharp upper-body recoil over the regular deflect, leaving both feet planted.
+    public void Recoil(float seconds)
+    {
+        float kick = Mathf.SmoothStep(0, 1, seconds / .105f)
+            * (1 - Mathf.SmoothStep(0, 1, (seconds - .105f) / .38f));
+        spine.rotation = model.rotation * Quaternion.Euler(-17 * kick, 13 * kick, 5 * kick)
+            * Quaternion.Inverse(model.rotation) * spine.rotation;
     }
 
     public void Sample(AnimationClip clip, float time, float duration)
@@ -98,6 +119,11 @@ public sealed class WardenMotion
         hips.localPosition = Vector3.Lerp(previousHip, hips.localPosition, weight);
         for (int i = 0; i < joints.Length; i++)
             joints[i].localRotation = Quaternion.Slerp(previous[i], joints[i].localRotation, weight);
+    }
+
+    public void RecoverGuard(float duration)
+    {
+        Sample(guard, 0, duration);
     }
 
     public void Tick(EnemyStateMachine brain, EnemyPoise poise)
@@ -117,9 +143,9 @@ public sealed class WardenMotion
             hasIdled = true;
         }
         wasIdle = idle;
-        bool moving = speed > 0.06f && (state == EnemyStateMachine.State.Walk ||
+        bool moving = speed > 0.06f && (brain.AdjustingRange || state == EnemyStateMachine.State.Walk ||
             state == EnemyStateMachine.State.Search || state == EnemyStateMachine.State.Chase);
-        bool running = moving && state == EnemyStateMachine.State.Chase;
+        bool running = moving && !brain.AdjustingRange && state == EnemyStateMachine.State.Chase;
         AnimationClip clip;
         if (moving) clip = running ? chase : walk;
         else if (state == EnemyStateMachine.State.Search) clip = search;
@@ -137,6 +163,7 @@ public sealed class WardenMotion
         // Keep the same support leg across a walk/run change. Advance in strides per metre.
         if (clip != current && !(moving && (current == walk || current == chase))) phase = 0;
         float rate = moving ? speed / (running ? 2f : 1.18f) : 1f / clip.length;
+        if (brain.AdjustingRange && Vector3.Dot(brain.Velocity, brain.transform.forward) < -.4f) rate = -rate;
         phase = Mathf.Repeat(phase, 1) + rate * Time.deltaTime;
         Sample(clip, Mathf.Repeat(phase, 1) * clip.length, blendTime);
     }

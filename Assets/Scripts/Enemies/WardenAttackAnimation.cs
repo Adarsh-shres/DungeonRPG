@@ -1,5 +1,8 @@
 using UnityEngine;
+using ParryResult = FirstPersonAttack.ParryResult;
 
+// Resolve blade contact after the player has posed the first-person arms.
+[DefaultExecutionOrder(50)]
 [DisallowMultipleComponent, RequireComponent(typeof(EnemyStateMachine))]
 public sealed class WardenAttackAnimation : MonoBehaviour
 {
@@ -25,6 +28,15 @@ public sealed class WardenAttackAnimation : MonoBehaviour
     [SerializeField] private Color cueColor = new Color(1f, 0.72f, 0.28f);
     [SerializeField, Min(0f)] private float cueDuration = 0.46f;
 
+    [Header("Attack timing")]
+    [SerializeField, Range(.9f, 1.4f)] private float windUpSpeed = 1.12f;
+    [SerializeField, Range(1f, 2f)] private float cutSpeed = 1.9f;
+    private float raisedPose, raiseTime, holdTime, releaseTime;
+    private float impactTime, impactPose, impactPause;
+    private bool contactPaused;
+
+    private FirstPersonAttack defender;
+    private ParryResult response;
     private LineRenderer cue;
     private Material cueMaterial;
     private Texture2D cueTexture;
@@ -36,14 +48,15 @@ public sealed class WardenAttackAnimation : MonoBehaviour
     private EnemyHealth vitality;
     private AnimationClip strike, continuation;
     private float started, lastSample, windowStart, windowEnd, recoveryScale = 1;
-    private float deflectStarted, deflectPose;
+    private float deflectStarted;
     private bool hitThisSwing, parried;
-    private int sequence;
+    private int sequence, consecutiveBlocks;
 
     public float Reach => reach;
     public float Recovery => recovery * recoveryScale;
     public bool Configured => model && chop && sword;
     public bool Swinging { get; private set; }
+    public bool WasParried => parried;
     public bool CanFollowUp => continuation && !parried;
 
     private void Awake()
@@ -59,7 +72,7 @@ public sealed class WardenAttackAnimation : MonoBehaviour
     {
         if (vitality) vitality.OnHealthDamaged += React;
         motion.Reset();
-        sequence = 0;
+        sequence = consecutiveBlocks = 0;
     }
 
     private void OnDisable()
@@ -85,11 +98,27 @@ public sealed class WardenAttackAnimation : MonoBehaviour
         else
         {
             int opener = useVariations ? sequence++ % 4 : 0;
+            // React to observed blocks rather than reading the player's input.
+            if (useVariations && consecutiveBlocks >= 2 && heavy)
+            {
+                opener = 3;
+                consecutiveBlocks = 0;
+            }
             if (opener == 1 && thrust) Select(thrust, .466f, .64f, .86f);
             else if (opener == 2 && diagonal) Select(diagonal, .51f, .69f, 1.05f, reverse);
             else if (opener == 3 && heavy) Select(heavy, .55f, .69f, 1.32f);
             else Select(chop, damageStart, damageEnd, 1f, followUp);
         }
+
+        // Set the feet and load the weapon before the fast, committed cut.
+        // Each clip reaches its strongest silhouette at a different point.
+        raisedPose = strike == thrust ? .365f : second ? .39f : .435f;
+        raiseTime = (raisedPose * strike.length) / windUpSpeed;
+        holdTime = strike == heavy ? .32f : second ? .13f : strike == thrust ? .17f : .21f;
+        releaseTime = raiseTime + holdTime;
+        contactPaused = false;
+        impactPause = 0;
+        response = ParryResult.Miss;
 
         // Never re-aim at the player mid-swing, including on the optional second cut.
         committedFacing = transform.rotation;
@@ -136,16 +165,58 @@ public sealed class WardenAttackAnimation : MonoBehaviour
     private void AdvanceStrike()
     {
         transform.rotation = committedFacing;
+        if (response == ParryResult.Block)
+        {
+            float age = Time.time - impactTime;
+            if (age < .095f && defender)
+            {
+                motion.SamplePose(strike, impactPose);
+                defender.MeetGuard(sword, bladeTip, false);
+            }
+            else motion.RecoverGuard(.29f);
+            if (age >= .41f) EndSwing();
+            return;
+        }
         if (parried)
         {
             float time = Time.time - deflectStarted;
-            if (deflect) motion.Sample(deflect, time, .095f);
-            else motion.Sample(strike, Mathf.Lerp(deflectPose, 0, Mathf.SmoothStep(0, 1, time / .32f)), 0);
+            if (response == ParryResult.DaggerBind)
+            {
+                float progress = time / FirstPersonAttack.BindDuration;
+                if (progress < 1 && defender)
+                {
+                    float brace = Mathf.SmoothStep(0, 1, progress / .24f);
+                    motion.SamplePose(strike, Mathf.Lerp(impactPose, impactPose + .018f, brace));
+                    if (defender.BindBlades(sword, bladeTip, progress)) return;
+                }
+                // Finish the short slide before a poise break can replace the contact pose.
+                if (poise) poise.ApplyParryPressure();
+                response = ParryResult.Deflect;
+                deflectStarted = Time.time;
+                time = 0;
+            }
+            bool perfect = response == ParryResult.SwordRecoil;
+            if (deflect) motion.Sample(deflect, time, perfect ? .06f : .095f);
+            else motion.Sample(strike, Mathf.Lerp(impactPose, 0, Mathf.SmoothStep(0, 1, time / .32f)), 0);
+            if (perfect) motion.Recoil(time);
             if (time >= (deflect ? deflect.length : .32f)) EndSwing();
             return;
         }
 
-        float elapsed = Time.time - started;
+        // Hit pause is local to the blade. Movement, the camera and other actors keep ticking.
+        if (contactPaused)
+        {
+            float pause = Time.time - impactTime;
+            if (pause < impactPause)
+            {
+                motion.SamplePose(strike, impactPose);
+                return;
+            }
+            contactPaused = false;
+        }
+
+        float realTime = Time.time - started - impactPause;
+        float elapsed = ClipTime(realTime);
         float from = Mathf.Max(lastSample, windowStart * strike.length);
         float to = Mathf.Min(elapsed, windowEnd * strike.length);
         if (!hitThisSwing && to > from)
@@ -162,13 +233,32 @@ public sealed class WardenAttackAnimation : MonoBehaviour
         }
         lastSample = elapsed;
         motion.Sample(strike, elapsed, .145f);
-        UpdateCue(elapsed);
+        float load = Mathf.SmoothStep(0, 1, realTime / raiseTime);
+        float unload = Mathf.InverseLerp(raisedPose + .024f, windowStart, elapsed / strike.length);
+        float bank = strike == heavy ? -34f : strike == chop ? -21f : strike == thrust ? 14f : 0;
+        if (strike != reverse && strike != followUp) motion.WindUp(load * (1 - unload), bank);
+        UpdateCue(realTime);
         if (elapsed >= strike.length) EndSwing();
+    }
+
+    private float ClipTime(float seconds)
+    {
+        float peak = raisedPose * strike.length;
+        if (seconds < raiseTime) return peak * (seconds / raiseTime);
+        // Keep slight tension in the pose rather than freezing the whole rig.
+        float release = peak + .024f * strike.length;
+        if (seconds < releaseTime)
+            return Mathf.SmoothStep(peak, release, (seconds - raiseTime) / holdTime);
+
+        float cut = seconds - releaseTime;
+        float travel = windowEnd * strike.length - release;
+        return release + Mathf.Min(travel, cut * cutSpeed) + Mathf.Max(0, cut - travel / cutSpeed);
     }
 
     private void EndSwing()
     {
         if (cue) cue.enabled = false;
+        if (!hitThisSwing) consecutiveBlocks = 0;
         Swinging = false;
     }
 
@@ -234,7 +324,7 @@ public sealed class WardenAttackAnimation : MonoBehaviour
     {
         if (!cue) return;
         // Give the player a readable preview before the earliest damaging pose.
-        float end = windowStart * strike.length - 0.045f;
+        float end = releaseTime + .035f;
         float begin = Mathf.Max(0f, end - cueDuration);
         cue.enabled = elapsed > begin && elapsed < end;
         if (!cue.enabled) return;
@@ -250,12 +340,12 @@ public sealed class WardenAttackAnimation : MonoBehaviour
         float progress = Mathf.InverseLerp(begin, end, elapsed);
         float envelope = Mathf.SmoothStep(0f, 1f, progress / 0.22f)
             * (1f - Mathf.SmoothStep(0f, 1f, (progress - 0.72f) / 0.28f));
-        float pulse = Mathf.Sin(progress * Mathf.PI);
+        float pulse = Mathf.SmoothStep(0, 1, (progress - .32f) / .47f);
         Color glow = Color.Lerp(cueColor, Color.white, 0.85f * pulse * pulse);
         glow.a = cueColor.a;
         glow.a *= envelope * 0.95f;
         cue.startColor = cue.endColor = glow;
-        cue.widthMultiplier = Mathf.Lerp(0.2f, 0.48f, pulse);
+        cue.widthMultiplier = Mathf.Lerp(0.24f, 0.57f, pulse);
     }
 
     private void OnDestroy()
@@ -283,25 +373,42 @@ public sealed class WardenAttackAnimation : MonoBehaviour
                 && !block.transform.IsChildOf(chase.Target)) return false;
 
             hitThisSwing = true;
-            if (chase.Target.TryGetComponent(out FirstPersonAttack fighter) && fighter.TryParry(transform.position))
+            response = chase.Target.TryGetComponent(out FirstPersonAttack fighter)
+                ? fighter.ResolveParry(transform.position, strike == heavy) : ParryResult.Miss;
+            if (chase.Target.TryGetComponent(out FirstPersonController view))
+                view.WeaponImpact(response == ParryResult.Miss ? 3.2f : response == ParryResult.Block ? 2f : 1.25f);
+            if (cue) cue.enabled = false;
+            consecutiveBlocks = response == ParryResult.Block ? consecutiveBlocks + 1 : 0;
+            defender = fighter;
+            impactTime = Time.time;
+            impactPose = sample;
+            if (response == ParryResult.Miss)
             {
-                if (cue) cue.enabled = false;
-                parried = true;
-                deflectPose = sample;
-                deflectStarted = Time.time;
-                if (poise) poise.ApplyParryPressure();
-
-                Vector3 blade = end - start;
-                float along = Mathf.Clamp01(Vector3.Dot(contact.bounds.center - start, blade)
-                    / Mathf.Max(0.0001f, blade.sqrMagnitude));
-                fighter.ShowParryClash(start + blade * along);
+                health.TakeDamage(damage);
+                contactPaused = true;
+                impactPause = strike == heavy ? .085f : .052f;
                 return true;
             }
 
-            health.TakeDamage(damage);
-            return false;
+            if (response != ParryResult.DaggerBind)
+            {
+                // Settle the attacking wrist below the crossing point on vertical cuts.
+                // Hit detection has finished. Only the contact pose is adjusted here.
+                if (strike == chop || strike == heavy || strike == diagonal)
+                {
+                    impactPose = Mathf.Max(sample, strike.length * .607f);
+                    motion.SamplePose(strike, impactPose);
+                }
+                fighter.MeetGuard(sword, bladeTip, true);
+            }
+            if (response == ParryResult.Block) return true;
+
+            parried = true;
+            recoveryScale = Mathf.Max(recoveryScale, 1.2f);
+            deflectStarted = Time.time;
+            if (poise && response != ParryResult.DaggerBind) poise.ApplyParryPressure();
+            return true;
         }
         return false;
     }
-
 }

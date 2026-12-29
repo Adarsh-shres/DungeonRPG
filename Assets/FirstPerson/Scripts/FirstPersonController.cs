@@ -20,6 +20,9 @@ public class FirstPersonController : MonoBehaviour
     [SerializeField] private float gravity = -20f;
 
     private CharacterController controller;
+    private FirstPersonAttack combat;
+    private float impactAt = float.NegativeInfinity;
+    private float kick;
     private Quaternion initialCameraRotation;
     private float pitch;
     private float verticalSpeed;
@@ -38,6 +41,7 @@ public class FirstPersonController : MonoBehaviour
     private void Awake()
     {
         controller = GetComponent<CharacterController>();
+        combat = GetComponent<FirstPersonAttack>();
         if (playerCamera == null)
         {
             Camera childCamera = GetComponentInChildren<Camera>();
@@ -84,7 +88,6 @@ public class FirstPersonController : MonoBehaviour
             // Mouse delta is already a per-frame displacement; don't multiply by deltaTime.
             transform.Rotate(0f, look.x * mouseSensitivity, 0f);
             pitch = Mathf.Clamp(pitch - look.y * mouseSensitivity, -lookLimit, lookLimit);
-            playerCamera.localRotation = initialCameraRotation * Quaternion.Euler(pitch, 0f, 0f);
         }
         else
         {
@@ -93,6 +96,7 @@ public class FirstPersonController : MonoBehaviour
             sprint = false;
         }
 
+        UpdateImpact();
         if (!controller.enabled) return;
         float downwardGravity = -Mathf.Max(0.01f, Mathf.Abs(gravity));
         if (controller.isGrounded && verticalSpeed < 0f) verticalSpeed = -2f;
@@ -102,11 +106,25 @@ public class FirstPersonController : MonoBehaviour
         verticalSpeed += downwardGravity * Time.deltaTime;
         Vector2 clampedMove = Vector2.ClampMagnitude(move, 1f);
         Vector3 direction = transform.right * clampedMove.x + transform.forward * clampedMove.y;
-        Vector3 velocity = direction * (sprint ? sprintSpeed : walkSpeed);
+        float speed = combat && combat.Guarding ? walkSpeed * .62f : sprint ? sprintSpeed : walkSpeed;
+        Vector3 velocity = direction * speed;
         velocity.y = verticalSpeed;
         CollisionFlags collisions = controller.Move(velocity * Time.deltaTime);
         if ((collisions & CollisionFlags.Above) != 0 && verticalSpeed > 0f)
             verticalSpeed = 0f;
+    }
+
+    public void WeaponImpact(float degrees)
+    {
+        kick = degrees;
+        impactAt = Time.time;
+    }
+
+    private void UpdateImpact()
+    {
+        float t = Mathf.Clamp01((Time.time - impactAt) / .21f);
+        float jolt = kick * Mathf.Sin(t * Mathf.PI) * (1 - t);
+        playerCamera.localRotation = initialCameraRotation * Quaternion.Euler(pitch - jolt, 0f, .45f * jolt);
     }
 
     private static void SetCursorLocked(bool locked)

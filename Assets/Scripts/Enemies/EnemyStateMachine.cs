@@ -26,6 +26,7 @@ public class EnemyStateMachine : MonoBehaviour
     [SerializeField, Min(0.1f)] private float targetSampleRadius = 2f;
 
     public State CurrentState { get; private set; }
+    public bool AdjustingRange => stepping || retreating;
     public bool AttackInProgress => CurrentState == State.Attack || CurrentState == State.FollowUp;
     public Vector3 Velocity => OnMesh ? agent.velocity : Vector3.zero;
     public float MoveSpeed => Velocity.magnitude;
@@ -44,6 +45,12 @@ public class EnemyStateMachine : MonoBehaviour
     private Vector3 home, lastSeen;
     private Quaternion homeFacing, scanFacing;
     private float chaseSpeed, chaseStop, nextRepath, enteredAt, scanStarted, alertedUntil;
+    [Header("Duel spacing")]
+    [SerializeField, Min(.5f)] private float crowdDistance = 1.26f;
+    [SerializeField, Range(.05f,.4f)] private float plantTime = .14f;
+    private int exchanges;
+    private bool retreating, stepping;
+    private float plantedAt, retreatUntil;
     private int patrolIndex;
     private bool returning, knowsPosition;
     private const float Arrival = 0.22f;
@@ -71,6 +78,8 @@ public class EnemyStateMachine : MonoBehaviour
         enteredAt = Time.time;
         CurrentState = State.Idle;
         SeesTarget = knowsPosition = returning = false;
+        exchanges = 0;
+        retreating = stepping = false;
         alertedUntil = -1f;
     }
 
@@ -149,7 +158,18 @@ public class EnemyStateMachine : MonoBehaviour
                 else Enter(State.Recovery);
                 break;
             case State.Recovery:
-                if (visible) TurnTo(target.position - transform.position);
+                if (visible)
+                {
+                    TurnTo(target.position - transform.position);
+                    // Leave a punish window, then take a short lateral step on alternate resets.
+                    if (!stepping && Armed && !weapon.WasParried && exchanges % 2 == 0
+                        && Time.time - enteredAt >= weapon.Recovery - .54f && InReach())
+                    {
+                        stepping = true;
+                        TryStep((exchanges % 4 == 0 ? -1 : 1) * 14f);
+                    }
+                }
+                else if (stepping) StopMoving();
                 if (Time.time - enteredAt >= (Armed ? weapon.Recovery : 0f))
                     Enter(visible ? State.Chase : knowsPosition ? State.Search : State.Idle);
                 break;
@@ -158,6 +178,9 @@ public class EnemyStateMachine : MonoBehaviour
 
     private void Enter(State next)
     {
+        if (next == State.Recovery && AttackInProgress) exchanges++;
+        stepping = retreating = false;
+        plantedAt = -1;
         CurrentState = next;
         enteredAt = Time.time;
         StopMoving();
@@ -197,17 +220,45 @@ public class EnemyStateMachine : MonoBehaviour
 
     private bool InReach() => (target.position - transform.position).sqrMagnitude <= weapon.Reach * weapon.Reach;
 
+    // Only accept a short, clear path on the current surface. Never route a sidestep around a wall.
+    private bool TryStep(float angle)
+    {
+        if (!OnMesh) return false;
+        Vector3 away = Vector3.ProjectOnPlane(transform.position - target.position, Vector3.up);
+        if (away.sqrMagnitude < .001f) away = -transform.forward;
+        float radius = weapon.Reach - .14f;
+        Vector3 goal = target.position + Quaternion.AngleAxis(angle, Vector3.up) * away.normalized * radius;
+        if (!Sample(goal, .18f, out var point) || agent.Raycast(point, out _)
+            || Physics.Linecast(transform.position + Vector3.up, point + Vector3.up,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) return false;
+        agent.speed = walkSpeed;
+        agent.stoppingDistance = .025f;
+        agent.isStopped = false;
+        return agent.SetDestination(point);
+    }
+
     private void Pursue()
     {
         if (Armed && InReach())
         {
-            StopMoving();
-            nextRepath = 0f;
             TurnTo(target.position - transform.position);
-            if (Facing(target.position, 4f)) Enter(State.Attack);
+            float range = Vector3.Distance(target.position, transform.position);
+            if (plantedAt < 0 && !retreating && range < crowdDistance)
+            {
+                retreating = TryStep(0);
+                retreatUntil = Time.time + .62f;
+            }
+            if (retreating && range < weapon.Reach - .27f && Time.time < retreatUntil) return;
+            retreating = false;
+            StopMoving();
+            nextRepath = 0;
+            if (plantedAt < 0) plantedAt = Time.time;
+            if (Time.time - plantedAt >= plantTime && Facing(target.position, 4f)) Enter(State.Attack);
             return;
         }
 
+        plantedAt = -1;
+        if (retreating) { retreating = false; nextRepath = 0; }
         if (Time.time >= nextRepath)
         {
             nextRepath = Time.time + repathInterval;

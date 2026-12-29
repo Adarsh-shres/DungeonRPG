@@ -12,9 +12,11 @@ public sealed class PlayerStamina : MonoBehaviour
     public float Current { get; private set; }
     public float Fraction => Current / maxStamina;
     private float recoverAt;
+    private FirstPersonAttack combat;
 
     private void Awake()
     {
+        combat = GetComponent<FirstPersonAttack>();
         SetStamina(maxStamina);
     }
 
@@ -32,7 +34,9 @@ public sealed class PlayerStamina : MonoBehaviour
     {
         if (Current >= maxStamina || Time.time < recoverAt) return;
 
-        SetStamina(Mathf.Min(maxStamina, Current + recoveryPerSecond * Time.deltaTime));
+        // Dropping guard between exchanges restores stamina much faster.
+        float rate = combat && combat.Guarding ? recoveryPerSecond * .2f : recoveryPerSecond;
+        SetStamina(Mathf.Min(maxStamina, Current + rate * Time.deltaTime));
     }
 
     private void SetStamina(float value)
