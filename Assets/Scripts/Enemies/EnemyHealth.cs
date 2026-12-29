@@ -26,7 +26,7 @@ public sealed class EnemyHealth : MonoBehaviour
         int previousHealth = CurrentHealth;
         CurrentHealth = Mathf.Max(0, CurrentHealth - amount);
         int actualDamage = previousHealth - CurrentHealth;
-        OnHealthDamaged?.Invoke(new DamageResult(actualDamage, isCritical));
+        OnHealthDamaged?.Invoke(new DamageResult(actualDamage, isCritical, impact?.point));
         if (impact is { } contact) EnemyHitCue.Play(contact.point, contact.normal);
         if (CurrentHealth == 0) gameObject.SetActive(false);
     }
@@ -36,10 +36,13 @@ public sealed class EnemyHealth : MonoBehaviour
         public int Amount { get; }
         public bool IsCritical { get; }
 
-        public DamageResult(int amount, bool isCritical)
+        public Vector3? Point { get; }
+
+        public DamageResult(int amount, bool isCritical, Vector3? point = null)
         {
             Amount = amount;
             IsCritical = isCritical;
+            Point = point;
         }
     }
 }

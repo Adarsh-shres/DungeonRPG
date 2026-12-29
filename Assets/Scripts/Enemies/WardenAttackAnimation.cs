@@ -6,6 +6,8 @@ public sealed class WardenAttackAnimation : MonoBehaviour
     [SerializeField] private Transform model;
     [SerializeField] private AnimationClip chop;
     [SerializeField] private AnimationClip followUp;
+    [SerializeField] private AnimationClip thrust, diagonal, heavy, reverse, deflect;
+    [SerializeField] private bool useVariations = true;
     [SerializeField] private WardenMotion motion = new WardenMotion();
     [SerializeField, Min(0f)] private float reach = 1.9f;
     [SerializeField, Min(0f)] private float recovery = 1.2f;
@@ -14,10 +16,10 @@ public sealed class WardenAttackAnimation : MonoBehaviour
     [SerializeField] private Transform sword;
     [SerializeField] private Vector3 bladeBase;
     [SerializeField] private Vector3 bladeTip;
-    [SerializeField, Min(0.01f)] private float bladeRadius = 0.115f;
+    [SerializeField, Min(0.01f)] private float bladeRadius = 0.061f;
     [SerializeField, Min(1)] private int damage = 20;
-    [SerializeField, Range(0, 1)] private float damageStart = 0.54f;
-    [SerializeField, Range(0, 1)] private float damageEnd = 0.74f;
+    [SerializeField, Range(0, 1)] private float damageStart = 0.553f;
+    [SerializeField, Range(0, 1)] private float damageEnd = 0.68f;
 
     [Header("Wind-up cue")]
     [SerializeField] private Color cueColor = new Color(1f, 0.72f, 0.28f);
@@ -27,115 +29,154 @@ public sealed class WardenAttackAnimation : MonoBehaviour
     private Material cueMaterial;
     private Texture2D cueTexture;
     private readonly Collider[] contacts = new Collider[16];
-    private Transform head;
-    private Quaternion headRestLocal, headRestFacing;
     private Transform gazeTarget, gazeCamera;
     private Quaternion committedFacing;
-    private float lastSample;
-    private bool hitThisSwing;
     private EnemyStateMachine chase;
     private EnemyPoise poise;
-    private bool swinging;
-    private float started;
-    private AnimationClip strike;
+    private EnemyHealth vitality;
+    private AnimationClip strike, continuation;
+    private float started, lastSample, windowStart, windowEnd, recoveryScale = 1;
+    private float deflectStarted, deflectPose;
+    private bool hitThisSwing, parried;
+    private int sequence;
 
     public float Reach => reach;
-    public float Recovery => recovery;
+    public float Recovery => recovery * recoveryScale;
     public bool Configured => model && chop && sword;
-    public bool Swinging => swinging;
-    public bool CanFollowUp => followUp && !parried;
-    private bool parried;
-    private const float DeflectDuration = 0.28f;
-    private float deflectStarted = float.NegativeInfinity;
-    private float deflectPose;
+    public bool Swinging { get; private set; }
+    public bool CanFollowUp => continuation && !parried;
 
     private void Awake()
     {
         chase = GetComponent<EnemyStateMachine>();
         poise = GetComponent<EnemyPoise>();
+        vitality = GetComponent<EnemyHealth>();
         CreateCue();
-        if (model) motion.Bind(model);
-        if (model) head = model.Find("Crypt Warden/Hips/Spine/Head");
-        if (head)
-        {
-            headRestLocal = head.localRotation;
-            headRestFacing = Quaternion.Inverse(transform.rotation) * head.rotation;
-        }
+        if (model) motion.Bind(model, sword);
     }
 
-    // Only the FSM starts an attack. Lock facing for the full arc so the player can dodge.
+    private void OnEnable()
+    {
+        if (vitality) vitality.OnHealthDamaged += React;
+        motion.Reset();
+        sequence = 0;
+    }
+
+    private void OnDisable()
+    {
+        if (vitality) vitality.OnHealthDamaged -= React;
+        CancelSwing();
+    }
+
+    private void React(EnemyHealth.DamageResult hit)
+    {
+        Vector3 source = hit.Point ?? (chase.Target ? chase.Target.position : transform.position + transform.forward);
+        motion.React(transform.InverseTransformPoint(source));
+    }
+
+    // The FSM chooses whether another strike is legal. This component chooses the choreography.
     public void BeginSwing(bool second)
     {
-        motion.BeginStrike();
-        strike = second ? followUp : chop;
-        Vector3 direction = Vector3.ProjectOnPlane(chase.Target.position - transform.position, Vector3.up);
-        committedFacing = direction.sqrMagnitude > 0.0001f ? Quaternion.LookRotation(direction) : transform.rotation;
-        transform.rotation = committedFacing;
-        swinging = true;
+        if (second)
+        {
+            if (reverse && continuation == reverse) Select(reverse, .50f, .66f, 1.13f);
+            else Select(followUp, .49f, .675f, 1f);
+        }
+        else
+        {
+            int opener = useVariations ? sequence++ % 4 : 0;
+            if (opener == 1 && thrust) Select(thrust, .466f, .64f, .86f);
+            else if (opener == 2 && diagonal) Select(diagonal, .51f, .69f, 1.05f, reverse);
+            else if (opener == 3 && heavy) Select(heavy, .55f, .69f, 1.32f);
+            else Select(chop, damageStart, damageEnd, 1f, followUp);
+        }
+
+        // Never re-aim at the player mid-swing, including on the optional second cut.
+        committedFacing = transform.rotation;
+        Swinging = true;
         parried = hitThisSwing = false;
         lastSample = 0f;
         started = Time.time;
     }
 
+    private void Select(AnimationClip clip, float from, float to, float recoveryMultiplier,
+        AnimationClip next = null)
+    {
+        strike = clip;
+        continuation = next;
+        windowStart = from;
+        windowEnd = to;
+        recoveryScale = recoveryMultiplier;
+    }
+
     private void LateUpdate()
     {
         if (!model || !chase.isActiveAndEnabled) return;
-        if (poise && poise.Broken)
-        {
+        bool broken = poise && poise.Broken;
+        if (Swinging && (broken || !chase.Target || !chase.Target.gameObject.activeInHierarchy))
             CancelSwing();
-            return;
-        }
-        if (!swinging)
-        {
-            motion.Tick(chase);
-            return;
-        }
-        if (!chase.Target || !chase.Target.gameObject.activeInHierarchy)
-        {
-            CancelSwing();
-            return;
-        }
 
-        // The chop only keys four joints. Restore the base before each sample
-        // so unkeyed feet and the shield blend out of the previous stride.
-        if (strike == chop) motion.ResetPose();
-        if (deflectPose > 0f)
+        Vector3? aim = null;
+        if (!broken && chase.SeesTarget && chase.Target)
         {
-            float progress = (Time.time - deflectStarted) / DeflectDuration;
-            if (progress >= 1f) ResetSwing();
-            else
+            if (gazeTarget != chase.Target)
             {
-                // Ease the blade back from the contact pose without sampling damage again.
-                strike.SampleAnimation(model.gameObject, deflectPose * (1f - Mathf.SmoothStep(0f, 1f, progress)));
-                AimHead();
+                gazeTarget = chase.Target;
+                var camera = gazeTarget.GetComponentInChildren<Camera>();
+                gazeCamera = camera ? camera.transform : null;
             }
+            aim = gazeCamera ? gazeCamera.position : gazeTarget.position + Vector3.up * 1.55f;
+        }
+
+        if (Swinging) AdvanceStrike();
+        else motion.Tick(chase, poise);
+        motion.Finish(chase, aim, Swinging, broken);
+    }
+
+    private void AdvanceStrike()
+    {
+        transform.rotation = committedFacing;
+        if (parried)
+        {
+            float time = Time.time - deflectStarted;
+            if (deflect) motion.Sample(deflect, time, .095f);
+            else motion.Sample(strike, Mathf.Lerp(deflectPose, 0, Mathf.SmoothStep(0, 1, time / .32f)), 0);
+            if (time >= (deflect ? deflect.length : .32f)) EndSwing();
             return;
         }
 
-        transform.rotation = committedFacing;
         float elapsed = Time.time - started;
-        // Sample intermediate poses so a low frame rate cannot skip the downswing.
-        float from = Mathf.Max(lastSample, damageStart * strike.length);
-        float to = Mathf.Min(elapsed, damageEnd * strike.length);
-        if (sword && !hitThisSwing && to > from)
+        float from = Mathf.Max(lastSample, windowStart * strike.length);
+        float to = Mathf.Min(elapsed, windowEnd * strike.length);
+        if (!hitThisSwing && to > from)
         {
-            int steps = Mathf.CeilToInt((to - from) * 90f);
+            // Bound the gap between capsule poses even on a long frame. At peak blade
+            // speed (~24 m/s), 240 Hz leaves less than one sword capsule diameter.
+            int steps = Mathf.CeilToInt((to - from) * 240f);
             for (int i = 1; i <= steps && !hitThisSwing; i++)
             {
                 float sample = Mathf.Lerp(from, to, (float)i / steps);
-                strike.SampleAnimation(model.gameObject, sample);
+                motion.SamplePose(strike, sample);
                 if (CheckBlade(sample)) return;
             }
         }
         lastSample = elapsed;
-        if (elapsed >= strike.length) ResetSwing();
-        else
-        {
-            strike.SampleAnimation(model.gameObject, elapsed);
-            motion.BlendIn();
-            AimHead();
-            UpdateCue(elapsed);
-        }
+        motion.Sample(strike, elapsed, .145f);
+        UpdateCue(elapsed);
+        if (elapsed >= strike.length) EndSwing();
+    }
+
+    private void EndSwing()
+    {
+        if (cue) cue.enabled = false;
+        Swinging = false;
+    }
+
+    public void CancelSwing()
+    {
+        EndSwing();
+        continuation = null;
+        recoveryScale = 1;
     }
 
     private void CreateCue()
@@ -193,7 +234,7 @@ public sealed class WardenAttackAnimation : MonoBehaviour
     {
         if (!cue) return;
         // Give the player a readable preview before the earliest damaging pose.
-        float end = damageStart * strike.length - 0.045f;
+        float end = windowStart * strike.length - 0.045f;
         float begin = Mathf.Max(0f, end - cueDuration);
         cue.enabled = elapsed > begin && elapsed < end;
         if (!cue.enabled) return;
@@ -224,23 +265,6 @@ public sealed class WardenAttackAnimation : MonoBehaviour
         if (cueTexture) Destroy(cueTexture);
     }
 
-    private void AimHead()
-    {
-        if (!head) return;
-        if (gazeTarget != chase.Target)
-        {
-            gazeTarget = chase.Target;
-            gazeCamera = gazeTarget.GetComponentInChildren<Camera>()?.transform;
-        }
-
-        Vector3 eyes = gazeCamera ? gazeCamera.position : gazeTarget.position + Vector3.up * 1.6f;
-        Vector3 direction = eyes - head.position;
-        if (direction.sqrMagnitude < 0.001f) return;
-        Quaternion look = Quaternion.LookRotation(direction, Vector3.up);
-        // Allow the skull to follow a small sidestep while the sword keeps its committed arc.
-        head.rotation = Quaternion.RotateTowards(committedFacing, look, 30f) * headRestFacing;
-    }
-
     private bool CheckBlade(float sample)
     {
         Vector3 start = sword.TransformPoint(bladeBase);
@@ -263,7 +287,7 @@ public sealed class WardenAttackAnimation : MonoBehaviour
             {
                 if (cue) cue.enabled = false;
                 parried = true;
-                deflectPose = Mathf.Max(0.001f, sample);
+                deflectPose = sample;
                 deflectStarted = Time.time;
                 if (poise) poise.ApplyParryPressure();
 
@@ -280,23 +304,4 @@ public sealed class WardenAttackAnimation : MonoBehaviour
         return false;
     }
 
-    private void OnDisable() => CancelSwing();
-
-    public void CancelSwing()
-    {
-        ResetSwing();
-        motion.ResetPose();
-    }
-
-    private void ResetSwing()
-    {
-        if (cue) cue.enabled = false;
-        if (swinging && model && strike)
-        {
-            strike.SampleAnimation(model.gameObject, 0f);
-            if (head) head.localRotation = headRestLocal;
-        }
-        swinging = false;
-        deflectPose = 0f;
-    }
 }

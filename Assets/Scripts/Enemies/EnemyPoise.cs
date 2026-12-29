@@ -13,6 +13,7 @@ public sealed class EnemyPoise : MonoBehaviour
 
     EnemyHealth health;
     Quaternion rest;
+    WardenAttackAnimation warden;
     float pressure, delay, remaining, lean;
     public bool Broken => remaining > 0;
     public float Fill => Broken ? remaining / staggerDuration : Mathf.Clamp01(pressure / capacity);
@@ -20,6 +21,7 @@ public sealed class EnemyPoise : MonoBehaviour
     void Awake()
     {
         health = GetComponent<EnemyHealth>();
+        warden = GetComponent<WardenAttackAnimation>();
         if (model) rest = model.localRotation;
     }
 
@@ -62,7 +64,8 @@ public sealed class EnemyPoise : MonoBehaviour
             float vitality = (float)health.CurrentHealth / health.MaxHealth;
             pressure = Mathf.Max(0, pressure - recoveryRate * Mathf.Lerp(.35f, 1, vitality) * dt);
         }
-        if (!model) return;
+        // A full-body stagger replaces the old rigid model tilt on the Warden.
+        if (!model || (warden && warden.isActiveAndEnabled)) return;
         lean = Mathf.MoveTowards(lean, Broken ? 1 : 0, dt * 6);
         model.localRotation = Quaternion.Euler(lean * 14, 0, lean * -4) * rest;
     }

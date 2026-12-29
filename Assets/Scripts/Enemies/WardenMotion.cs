@@ -1,54 +1,113 @@
 using UnityEngine;
 
-// The Generic rig is sampled in-place. Only the agent may move the enemy root.
+// A single owner samples the entire Generic rig. Clips contain no agent root motion.
 [System.Serializable]
 public sealed class WardenMotion
 {
-    [SerializeField] private AnimationClip guard;
-    [SerializeField] private AnimationClip watch;
-    [SerializeField] private AnimationClip search;
-    [SerializeField] private AnimationClip walk;
-    [SerializeField] private AnimationClip chase;
-    [SerializeField, Range(0f, 0.3f)] private float blendTime = 0.16f;
+    [SerializeField] private AnimationClip guard, watch, search, walk, chase, stagger;
+    [SerializeField, Range(0.05f, 0.3f)] private float blendTime = 0.16f;
+    [SerializeField, Range(0, 12)] private float leanDegrees = 5f;
+    [SerializeField, Range(0, 15)] private float recoilDegrees = 9f;
+    [SerializeField, Range(0, 55)] private float lookLimit = 33f;
+    [SerializeField] private LayerMask groundLayers = Physics.DefaultRaycastLayers;
 
-    private Transform model, hips;
+    private Transform model, hips, spine, head, swordHand;
     private Transform[] joints;
-    private Quaternion[] previous, rest;
-    private Vector3 previousHip, restHip;
+    private Quaternion[] previous;
+    private Vector3 previousHip, previousVelocity, lean, recoil;
+    private Quaternion lookOffset = Quaternion.identity;
     private AnimationClip current;
-    private float phase, blendStarted;
+    private float phase, blendStarted, fade, struckAt = float.NegativeInfinity;
     private bool watching, wasIdle, hasIdled;
+    private WardenFoot left, right;
 
-    public void Bind(Transform rig)
+    public void Bind(Transform rig, Transform sword)
     {
         model = rig;
         hips = rig.Find("Crypt Warden/Hips");
-        if (!hips) return;
+        spine = hips.Find("Spine");
+        head = spine.Find("Head");
+        // Dawnblade's mesh axes differ from the hand bone's axes. Seat the
+        // handle along the curled fingers even on instances with the FBX default.
+        swordHand = sword && sword.name == "Dawnblade" ? sword.parent : null;
+        if (swordHand)
+        {
+            sword.SetLocalPositionAndRotation(
+                new Vector3(-0.0036698f, -0.0165413f, -0.0139714f),
+                new Quaternion(0.1681302f, 0.1951863f, 0.664847f, -0.7011513f));
+        }
         joints = System.Array.FindAll(hips.GetComponentsInChildren<Transform>(),
             joint => !joint.TryGetComponent<Renderer>(out _));
         previous = new Quaternion[joints.Length];
-        rest = new Quaternion[joints.Length];
-        restHip = hips.localPosition;
-        for (int i = 0; i < joints.Length; i++) rest[i] = joints[i].localRotation;
+        left = new WardenFoot(hips, "L");
+        right = new WardenFoot(hips, "R");
+        Reset();
     }
 
-    public void ResetPose()
+    public void Reset()
     {
-        current = null;
-        if (!hips) return;
-        hips.localPosition = restHip;
-        for (int i = 0; i < joints.Length; i++) joints[i].localRotation = rest[i];
+        if (!model) return;
+        current = guard;
+        phase = fade = 0;
+        wasIdle = watching = hasIdled = false;
+        lean = previousVelocity = Vector3.zero;
+        lookOffset = Quaternion.identity;
+        struckAt = float.NegativeInfinity;
+        left.Release();
+        right.Release();
+        if (guard) guard.SampleAnimation(model.gameObject, 0);
     }
 
-    public void BeginStrike()
+    public void React(Vector3 localSource)
     {
-        Capture();
-        current = null;
+        // Turn the struck shoulder away, with a short, limited lateral flinch.
+        localSource.y = 0;
+        Vector3 v = localSource.sqrMagnitude > 0.001f ? localSource.normalized : Vector3.forward;
+        recoil = new Vector3(-v.z, v.x, v.x * 0.7f) * recoilDegrees;
+        struckAt = Time.time;
     }
 
-    public void Tick(EnemyStateMachine brain)
+    private void Transition(AnimationClip clip, float duration)
     {
-        if (!hips) return;
+        if (clip == current) return;
+        previousHip = hips.localPosition;
+        for (int i = 0; i < joints.Length; i++) previous[i] = joints[i].localRotation;
+        current = clip;
+        blendStarted = Time.time;
+        fade = duration;
+    }
+
+    // Swept hit checks and rendering must use the same wrist pose.
+    internal void SamplePose(AnimationClip clip, float time)
+    {
+        clip.SampleAnimation(model.gameObject, Mathf.Clamp(time, 0, clip.length));
+        // The strikes were baked with 18 degrees of forward tilt in the
+        // socket. Put that tilt in the wrist before blending so the blade
+        // follows the authored swing. Keep a higher guard during locomotion.
+        if (swordHand && clip != guard && clip != watch && clip != search && clip != chase)
+            swordHand.localRotation *= Quaternion.AngleAxis(clip == walk ? -24f : 18f, Vector3.right);
+    }
+
+    public void Sample(AnimationClip clip, float time, float duration)
+    {
+        if (!clip) return;
+        Transition(clip, duration);
+        SamplePose(clip, time);
+        if (Time.time - blendStarted >= fade) return;
+        float weight = Mathf.SmoothStep(0, 1, (Time.time - blendStarted) / fade);
+        hips.localPosition = Vector3.Lerp(previousHip, hips.localPosition, weight);
+        for (int i = 0; i < joints.Length; i++)
+            joints[i].localRotation = Quaternion.Slerp(previous[i], joints[i].localRotation, weight);
+    }
+
+    public void Tick(EnemyStateMachine brain, EnemyPoise poise)
+    {
+        if (poise && poise.Broken && stagger)
+        {
+            Sample(stagger, (1 - poise.Fill) * stagger.length, 0.11f);
+            return;
+        }
+
         var state = brain.CurrentState;
         float speed = brain.MoveSpeed;
         bool idle = state == EnemyStateMachine.State.Idle;
@@ -58,7 +117,7 @@ public sealed class WardenMotion
             hasIdled = true;
         }
         wasIdle = idle;
-        bool moving = speed > 0.08f && (state == EnemyStateMachine.State.Walk ||
+        bool moving = speed > 0.06f && (state == EnemyStateMachine.State.Walk ||
             state == EnemyStateMachine.State.Search || state == EnemyStateMachine.State.Chase);
         bool running = moving && state == EnemyStateMachine.State.Chase;
         AnimationClip clip;
@@ -66,7 +125,7 @@ public sealed class WardenMotion
         else if (state == EnemyStateMachine.State.Search) clip = search;
         else
         {
-            if (idle && current && phase >= current.length && (current == guard || current == watch))
+            if (idle && phase >= 1 && (current == guard || current == watch))
             {
                 phase = 0;
                 watching = !watching;
@@ -75,33 +134,44 @@ public sealed class WardenMotion
         }
 
         if (!clip) return;
-        if (current != clip)
+        // Keep the same support leg across a walk/run change. Advance in strides per metre.
+        if (clip != current && !(moving && (current == walk || current == chase))) phase = 0;
+        float rate = moving ? speed / (running ? 2f : 1.18f) : 1f / clip.length;
+        phase = Mathf.Repeat(phase, 1) + rate * Time.deltaTime;
+        Sample(clip, Mathf.Repeat(phase, 1) * clip.length, blendTime);
+    }
+
+    public void Finish(EnemyStateMachine brain, Vector3? aim, bool attacking, bool broken)
+    {
+        float dt = Time.deltaTime;
+        Transform root = brain.transform;
+        Vector3 velocity = brain.Velocity;
+        Vector3 force = root.InverseTransformDirection((velocity - previousVelocity) / Mathf.Max(0.001f, dt));
+        previousVelocity = velocity;
+        Vector3 bank = Vector3.ClampMagnitude(new Vector3(force.z, 0, -force.x) / 12f, 1);
+        lean = Vector3.Lerp(lean, bank * leanDegrees, 1 - Mathf.Exp(-9f * dt));
+        float t = Time.time - struckAt;
+        float flinch = Mathf.SmoothStep(0, 1, t / .065f) * (1 - Mathf.SmoothStep(0, 1, (t - .065f) / .26f));
+        // Keep the actual sampled weapon arc authoritative during attacks.
+        if (!broken && !attacking)
+            spine.localRotation *= Quaternion.Euler(lean + recoil * flinch);
+        else if (attacking && !broken)
+            head.localRotation *= Quaternion.Euler(recoil * (0.6f * flinch));
+
+        Quaternion goal = Quaternion.identity;
+        if (aim.HasValue && !broken)
         {
-            Capture();
-            current = clip;
-            phase = 0;
+            Vector3 dir = root.InverseTransformDirection(aim.Value - head.position);
+            if (dir.sqrMagnitude > 0.001f && dir.z > 0)
+            {
+                Quaternion desired = Quaternion.RotateTowards(Quaternion.identity, Quaternion.LookRotation(dir), lookLimit);
+                goal = Quaternion.Inverse(head.rotation) * root.rotation * desired;
+            }
         }
+        lookOffset = Quaternion.RotateTowards(lookOffset, goal, dt * 145f);
+        head.localRotation *= lookOffset;
 
-        // One authored stride covers 2 metres running or 1.18 metres walking.
-        phase += moving ? speed * Time.deltaTime * clip.length / (running ? 2f : 1.18f) : Time.deltaTime;
-        clip.SampleAnimation(model.gameObject, Mathf.Repeat(phase, clip.length));
-        BlendIn();
-    }
-
-    private void Capture()
-    {
-        if (!hips) return;
-        previousHip = hips.localPosition;
-        for (int i = 0; i < joints.Length; i++) previous[i] = joints[i].localRotation;
-        blendStarted = Time.time;
-    }
-
-    public void BlendIn()
-    {
-        if (!hips || blendTime <= 0 || Time.time - blendStarted >= blendTime) return;
-        float t = Mathf.SmoothStep(0, 1, (Time.time - blendStarted) / blendTime);
-        hips.localPosition = Vector3.Lerp(previousHip, hips.localPosition, t);
-        for (int i = 0; i < joints.Length; i++)
-            joints[i].localRotation = Quaternion.Slerp(previous[i], joints[i].localRotation, t);
+        left.Ground(root, groundLayers);
+        right.Ground(root, groundLayers);
     }
 }

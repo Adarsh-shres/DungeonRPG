@@ -27,7 +27,9 @@ public class EnemyStateMachine : MonoBehaviour
 
     public State CurrentState { get; private set; }
     public bool AttackInProgress => CurrentState == State.Attack || CurrentState == State.FollowUp;
-    public float MoveSpeed => agent.velocity.magnitude;
+    public Vector3 Velocity => OnMesh ? agent.velocity : Vector3.zero;
+    public float MoveSpeed => Velocity.magnitude;
+    public bool SeesTarget { get; private set; }
     public Transform Target
     {
         get => target;
@@ -68,7 +70,7 @@ public class EnemyStateMachine : MonoBehaviour
         agent.updateRotation = false;
         enteredAt = Time.time;
         CurrentState = State.Idle;
-        knowsPosition = returning = false;
+        SeesTarget = knowsPosition = returning = false;
         alertedUntil = -1f;
     }
 
@@ -111,7 +113,7 @@ public class EnemyStateMachine : MonoBehaviour
             if (CurrentState != State.Idle && CurrentState != State.Walk) Enter(State.Idle);
         }
 
-        bool visible = Alive && CanSeePlayer();
+        bool visible = SeesTarget = Alive && CanSeePlayer();
         if (visible)
         {
             lastSeen = target.position;
@@ -140,9 +142,9 @@ public class EnemyStateMachine : MonoBehaviour
             case State.Attack:
             case State.FollowUp:
                 if (Armed && weapon.Swinging) break;
-                // One optional follow-up. Recheck the player after the committed chop.
+                // Recheck sight, facing and reach after the committed opener.
                 if (CurrentState == State.Attack && visible && Armed && weapon.CanFollowUp
-                    && InReach() && Facing(target.position, 22f))
+                    && InReach() && Facing(target.position, 13f))
                     Enter(State.FollowUp);
                 else Enter(State.Recovery);
                 break;
@@ -246,7 +248,7 @@ public class EnemyStateMachine : MonoBehaviour
             Enter(State.Idle);
             return;
         }
-        float yaw = 52f * Mathf.Sin(2f * Mathf.PI * elapsed / searchSeconds);
+        float yaw = 23f * Mathf.Sin(2f * Mathf.PI * elapsed / searchSeconds);
         transform.rotation = scanFacing * Quaternion.Euler(0, yaw, 0);
     }
 

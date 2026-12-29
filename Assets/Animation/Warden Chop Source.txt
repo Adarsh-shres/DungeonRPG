@@ -1,3 +1,7 @@
+Current Warden animation set
+All 13 Warden clips were authored for the Crypt Warden Modular Generic rig from keyed body poses, two-bone limb solves, foot roll and grip constraints. The new overhead chop replaces the previous upper-body curves while retaining the original Unity asset GUID. No new motion data was downloaded. The original clip attribution is retained below for project history.
+
+Previous version only
 Warden Chop.anim
 Adapted from 1H_Melee_Attack_Chop in Skeleton_Warrior.fbx
 KayKit Character Pack - Skeletons 1.0 by Kay Lousberg
@@ -5,4 +9,4 @@ CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
 https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Skeletons-1.0/blob/main/addons/kaykit_character_pack_skeletons/Characters/fbx/Skeleton_Warrior.fbx
 https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Skeletons-1.0/blob/main/LICENSE.txt
 
-Retargeted spine and right arm rotations onto the Crypt Warden Generic rig, aligned the sword with the weapon socket and blended the endpoints to the Warden rest pose. No root motion.
+Retargeted spine and right arm rotations onto the Crypt Warden Generic rig, aligned the sword with the weapon socket and blended the endpoints to the Warden rest pose. No root motion.
