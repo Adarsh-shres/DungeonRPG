@@ -1,4 +1,5 @@
 using UnityEngine;
+using GuardSide = FirstPersonAttack.GuardSide;
 using ParryResult = FirstPersonAttack.ParryResult;
 
 // Resolve blade contact after the player has posed the first-person arms.
@@ -31,6 +32,16 @@ public sealed class WardenAttackAnimation : MonoBehaviour
     [Header("Attack timing")]
     [SerializeField, Range(.9f, 1.4f)] private float windUpSpeed = 1.12f;
     [SerializeField, Range(1f, 2f)] private float cutSpeed = 1.9f;
+    [SerializeField, Range(0, .75f)] private float thrustDistance = .48f;
+    [SerializeField, Range(.35f, 1f)] private float thrustHold = .55f;
+    private float lungeProgress;
+    private DungeonPathfinder lungeProbe;
+    private GUIStyle warningStyle;
+    // Enemy-local +X is on the facing player's left.
+    private GuardSide Incoming => strike == thrust ? GuardSide.Unblockable :
+        strike == reverse ? GuardSide.Right :
+        strike == diagonal || strike == followUp ? GuardSide.Left : GuardSide.High;
+
     private float raisedPose, raiseTime, holdTime, releaseTime;
     private float impactTime, impactPose, impactPause;
     private bool contactPaused;
@@ -41,7 +52,8 @@ public sealed class WardenAttackAnimation : MonoBehaviour
     private Material cueMaterial;
     private Texture2D cueTexture;
     private readonly Collider[] contacts = new Collider[16];
-    private Transform gazeTarget, gazeCamera;
+    private Transform gazeTarget;
+    private Camera gazeCamera;
     private Quaternion committedFacing;
     private EnemyStateMachine chase;
     private EnemyPoise poise;
@@ -97,14 +109,18 @@ public sealed class WardenAttackAnimation : MonoBehaviour
         }
         else
         {
-            int opener = useVariations ? sequence++ % 4 : 0;
+            int opener = useVariations ? sequence++ % (reverse ? 5 : 4) : 0;
             // React to observed blocks rather than reading the player's input.
             if (useVariations && consecutiveBlocks >= 2 && heavy)
             {
                 opener = 3;
                 consecutiveBlocks = 0;
             }
-            if (opener == 1 && thrust) Select(thrust, .466f, .64f, .86f);
+            if (opener == 4 && reverse) Select(reverse, .50f, .66f, 1.13f);
+            else if (opener == 1 && thrust) Select(thrust, .466f, .67f, 1.12f);
+            // The diagonal clip winds up overhead like the chop. Use the broad
+            // waist-height slash as a standalone left opener with a longer load.
+            else if (opener == 2 && followUp) Select(followUp, .49f, .675f, 1.05f, reverse);
             else if (opener == 2 && diagonal) Select(diagonal, .51f, .69f, 1.05f, reverse);
             else if (opener == 3 && heavy) Select(heavy, .55f, .69f, 1.32f);
             else Select(chop, damageStart, damageEnd, 1f, followUp);
@@ -112,9 +128,13 @@ public sealed class WardenAttackAnimation : MonoBehaviour
 
         // Set the feet and load the weapon before the fast, committed cut.
         // Each clip reaches its strongest silhouette at a different point.
-        raisedPose = strike == thrust ? .365f : second ? .39f : .435f;
+        lungeProgress = 0;
+        raisedPose = strike == followUp ? .36f : strike == reverse ? .415f : strike == thrust ? .365f : second ? .39f : .435f;
         raiseTime = (raisedPose * strike.length) / windUpSpeed;
-        holdTime = strike == heavy ? .32f : second ? .13f : strike == thrust ? .17f : .21f;
+        if (strike == followUp && !second) raiseTime = .48f;
+        if (strike == reverse) raiseTime = second ? .34f : .46f;
+        holdTime = strike == thrust ? thrustHold : strike == reverse ? .19f :
+            strike == heavy ? .32f : second ? .13f : .21f;
         releaseTime = raiseTime + holdTime;
         contactPaused = false;
         impactPause = 0;
@@ -152,9 +172,9 @@ public sealed class WardenAttackAnimation : MonoBehaviour
             {
                 gazeTarget = chase.Target;
                 var camera = gazeTarget.GetComponentInChildren<Camera>();
-                gazeCamera = camera ? camera.transform : null;
+                gazeCamera = camera;
             }
-            aim = gazeCamera ? gazeCamera.position : gazeTarget.position + Vector3.up * 1.55f;
+            aim = gazeCamera ? gazeCamera.transform.position : gazeTarget.position + Vector3.up * 1.55f;
         }
 
         if (Swinging) AdvanceStrike();
@@ -227,12 +247,14 @@ public sealed class WardenAttackAnimation : MonoBehaviour
             for (int i = 1; i <= steps && !hitThisSwing; i++)
             {
                 float sample = Mathf.Lerp(from, to, (float)i / steps);
+                AdvanceLunge(sample);
                 motion.SamplePose(strike, sample);
                 if (CheckBlade(sample)) return;
             }
         }
         lastSample = elapsed;
-        motion.Sample(strike, elapsed, .145f);
+        AdvanceLunge(elapsed);
+        motion.Sample(strike, elapsed, strike == reverse ? .29f : .145f);
         float load = Mathf.SmoothStep(0, 1, realTime / raiseTime);
         float unload = Mathf.InverseLerp(raisedPose + .024f, windowStart, elapsed / strike.length);
         float bank = strike == heavy ? -34f : strike == chop ? -21f : strike == thrust ? 14f : 0;
@@ -241,10 +263,32 @@ public sealed class WardenAttackAnimation : MonoBehaviour
         if (elapsed >= strike.length) EndSwing();
     }
 
+    // Sweep the body along the committed line in sync with each blade sample.
+    // Include the player as an obstacle and never path around a blocked lunge.
+    private void AdvanceLunge(float sample)
+    {
+        if (strike != thrust || hitThisSwing) return;
+        float progress = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(raisedPose + .024f, .59f, sample / strike.length));
+        if (progress <= lungeProgress) return;
+        Vector3 goal = transform.position + committedFacing * Vector3.forward * (thrustDistance * (progress - lungeProgress));
+        lungeProbe ??= new DungeonPathfinder(transform);
+        if (lungeProbe.Plan(goal, null, .1f, 0f, directOnly: true))
+        {
+            transform.position = goal;
+            lungeProgress = progress;
+        }
+        else lungeProgress = 1;
+    }
+
     private float ClipTime(float seconds)
     {
         float peak = raisedPose * strike.length;
-        if (seconds < raiseTime) return peak * (seconds / raiseTime);
+        if (seconds < raiseTime)
+        {
+            // Blend directly into the cross-body chamber, skipping the guard reset.
+            if (strike == reverse) return Mathf.SmoothStep(.29f * strike.length, peak, seconds / raiseTime);
+            return peak * (seconds / raiseTime);
+        }
         // Keep slight tension in the pose rather than freezing the whole rig.
         float release = peak + .024f * strike.length;
         if (seconds < releaseTime)
@@ -252,7 +296,8 @@ public sealed class WardenAttackAnimation : MonoBehaviour
 
         float cut = seconds - releaseTime;
         float travel = windowEnd * strike.length - release;
-        return release + Mathf.Min(travel, cut * cutSpeed) + Mathf.Max(0, cut - travel / cutSpeed);
+        float speed = strike == reverse ? 1.35f : strike == thrust ? 1.28f : cutSpeed;
+        return release + Mathf.Min(travel, cut * speed) + Mathf.Max(0, cut - travel / speed);
     }
 
     private void EndSwing()
@@ -325,7 +370,7 @@ public sealed class WardenAttackAnimation : MonoBehaviour
         if (!cue) return;
         // Give the player a readable preview before the earliest damaging pose.
         float end = releaseTime + .035f;
-        float begin = Mathf.Max(0f, end - cueDuration);
+        float begin = Mathf.Max(0f, end - (strike == thrust ? .82f : cueDuration));
         cue.enabled = elapsed > begin && elapsed < end;
         if (!cue.enabled) return;
 
@@ -333,7 +378,7 @@ public sealed class WardenAttackAnimation : MonoBehaviour
         Vector3 root = sword.TransformPoint(bladeBase);
         Vector3 center = (root + tip) * 0.5f;
         // Lift the ribbon just off the blade surface to avoid flickering against the mesh.
-        Vector3 offset = gazeCamera ? (gazeCamera.position - center).normalized * 0.075f : Vector3.zero;
+        Vector3 offset = gazeCamera ? (gazeCamera.transform.position - center).normalized * 0.075f : Vector3.zero;
         cue.SetPosition(0, Vector3.Lerp(root, tip, 0.02f) + offset);
         cue.SetPosition(1, tip + (tip - root) * 0.12f + offset);
 
@@ -342,10 +387,38 @@ public sealed class WardenAttackAnimation : MonoBehaviour
             * (1f - Mathf.SmoothStep(0f, 1f, (progress - 0.72f) / 0.28f));
         float pulse = Mathf.SmoothStep(0, 1, (progress - .32f) / .47f);
         Color glow = Color.Lerp(cueColor, Color.white, 0.85f * pulse * pulse);
+        if (strike == thrust)
+            glow = new Color(1f, .035f, .025f) * (.78f + .22f * Mathf.Cos(progress * 4 * Mathf.PI));
         glow.a = cueColor.a;
         glow.a *= envelope * 0.95f;
         cue.startColor = cue.endColor = glow;
         cue.widthMultiplier = Mathf.Lerp(0.24f, 0.57f, pulse);
+    }
+
+    private void OnGUI()
+    {
+        if (!Swinging || hitThisSwing || !gazeCamera || !chase.SeesTarget ||
+            Time.time - started > releaseTime + .04f || Event.current.type != EventType.Repaint) return;
+        Vector3 point = gazeCamera.WorldToViewportPoint(transform.position + Vector3.up * 1.45f);
+        if (point.z <= 0 || point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1) return;
+        string label = Incoming switch
+        {
+            GuardSide.Unblockable => "THRUST   /   SIDESTEP",
+            GuardSide.Left => "LEFT   /   A or flick + RMB",
+            GuardSide.Right => "RIGHT   /   D or flick + RMB",
+            _ => "HIGH   /   RMB"
+        };
+        warningStyle ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
+        warningStyle.fontSize = Mathf.Clamp(Screen.height / 56, 14, 24);
+        float h = warningStyle.fontSize * 2;
+        Rect box = new Rect(Screen.width * .5f - 4f * h, Screen.height * .34f, 8 * h, h);
+        Color old = GUI.color;
+        GUI.color = new Color(.04f, .025f, .02f, .86f);
+        GUI.DrawTexture(box, Texture2D.whiteTexture);
+        GUI.color = Color.white;
+        warningStyle.normal.textColor = strike == thrust ? new Color(1, .28f, .23f) : cueColor;
+        GUI.Label(box, label, warningStyle);
+        GUI.color = old;
     }
 
     private void OnDestroy()
@@ -374,7 +447,7 @@ public sealed class WardenAttackAnimation : MonoBehaviour
 
             hitThisSwing = true;
             response = chase.Target.TryGetComponent(out FirstPersonAttack fighter)
-                ? fighter.ResolveParry(transform.position, strike == heavy) : ParryResult.Miss;
+                ? fighter.ResolveParry(transform.position, strike == heavy, Incoming) : ParryResult.Miss;
             if (chase.Target.TryGetComponent(out FirstPersonController view))
                 view.WeaponImpact(response == ParryResult.Miss ? 3.2f : response == ParryResult.Block ? 2f : 1.25f);
             if (cue) cue.enabled = false;

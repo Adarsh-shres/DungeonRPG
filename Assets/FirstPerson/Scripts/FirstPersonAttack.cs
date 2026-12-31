@@ -96,6 +96,12 @@ public sealed class FirstPersonAttack : MonoBehaviour
         }
 
         readingInput = true;
+#if ENABLE_INPUT_SYSTEM
+        Vector2 delta = Mouse.current?.delta.ReadValue() ?? Vector2.zero;
+#else
+        Vector2 delta = new Vector2(Input.GetAxisRaw("Mouse X"), Input.GetAxisRaw("Mouse Y")) * 20f;
+#endif
+        TrackGuardGesture(delta, Time.unscaledDeltaTime);
         ReadInput(out bool toggle, out bool attack, out bool parry, out bool held);
         HandleWeaponInput(state.shortNameHash, transitioning, toggle, attack, parry, held);
     }
@@ -153,8 +159,54 @@ public sealed class FirstPersonAttack : MonoBehaviour
         if (!focused) CancelParry();
     }
 
+    public enum GuardSide { Left = -1, High = 0, Right = 1, Unblockable = 2 }
+    private GuardSide guardSide;
+
+    [SerializeField] private bool mouseParry = true;
+    [SerializeField, Range(6f, 60f)] private float flickThreshold = 18f;
+    private Vector2 recentMotion;
+    private bool awaitingFlick;
+
+    // Locked cursors stay centred. Use brief relative motion either side of the press.
+    private void TrackGuardGesture(Vector2 delta, float dt)
+    {
+        if (!mouseParry) { recentMotion = Vector2.zero; return; }
+        if (guarding && (!awaitingFlick || !canParry || Time.time - parryStarted > .11f))
+        {
+            recentMotion = Vector2.zero;
+            return;
+        }
+        recentMotion = Vector2.ClampMagnitude(recentMotion * Mathf.Exp(-dt / .065f) + delta, flickThreshold * 2f);
+        if (guarding) TryFlick();
+    }
+
+    private void TryFlick()
+    {
+        if (Mathf.Abs(recentMotion.x) < flickThreshold ||
+            Mathf.Abs(recentMotion.x) < Mathf.Abs(recentMotion.y) * 1.35f) return;
+        guardSide = recentMotion.x < 0 ? GuardSide.Left : GuardSide.Right;
+        awaitingFlick = false;
+    }
+
+    // Explicit keyboard directions take priority over camera movement.
+    private static GuardSide ReadGuardSide()
+    {
+#if ENABLE_INPUT_SYSTEM
+        var keys = Keyboard.current;
+        bool left = keys?.aKey.isPressed ?? false;
+        bool right = keys?.dKey.isPressed ?? false;
+#else
+        bool left = Input.GetKey(KeyCode.A);
+        bool right = Input.GetKey(KeyCode.D);
+#endif
+        return left == right ? GuardSide.High : left ? GuardSide.Left : GuardSide.Right;
+    }
+
     private void RaiseGuard(bool freshPress)
     {
+        guardSide = ReadGuardSide();
+        awaitingFlick = mouseParry && guardSide == GuardSide.High && freshPress;
+        if (awaitingFlick) TryFlick();
         guarding = true;
         canParry = freshPress && Time.time >= nextParry;
         if (canParry) nextParry = Time.time + .4f;
@@ -171,14 +223,16 @@ public sealed class FirstPersonAttack : MonoBehaviour
 
     private void CancelParry()
     {
+        recentMotion = Vector2.zero;
         response = ParryResult.Miss;
         guarding = canParry = false;
         parryStarted = parryContact = loweredAt = float.NegativeInfinity;
         RestoreParryPose();
     }
 
-    public ParryResult ResolveParry(Vector3 attackerPosition, bool heavy)
+    public ParryResult ResolveParry(Vector3 attackerPosition, bool heavy, GuardSide incoming = GuardSide.High)
     {
+        if (incoming == GuardSide.Unblockable) return ParryResult.Miss;
         if (!isActiveAndEnabled || !armsAnimator || !armsAnimator.isActiveAndEnabled || !playerCamera)
             return ParryResult.Miss;
 
@@ -190,7 +244,8 @@ public sealed class FirstPersonAttack : MonoBehaviour
         Vector3 towardAttacker = Vector3.ProjectOnPlane(attackerPosition - transform.position, Vector3.up);
         if (Vector3.Angle(forward, towardAttacker) > parryFacingAngle) return ParryResult.Miss;
 
-        bool timed = canParry && elapsed <= ParryStartup + parryWindow;
+        // A frontal guard catches any cut. Only matching directions earn a counter.
+        bool timed = incoming == guardSide && canParry && elapsed <= ParryStartup + parryWindow;
         canParry = false;
         parryContact = Time.time;
         float cost = timed ? parryStaminaCost : blockCost * (heavy ? 1.5f : 1f);
@@ -273,10 +328,10 @@ public sealed class FirstPersonAttack : MonoBehaviour
 
         bool sword = selectedWeapon == Weapon.Sword;
         Vector3 guard = sword ? new Vector3(-.03f, -.088f, -.025f) : new Vector3(-.075f, .02f, -.04f);
-        parryPivot.localPosition = restPosition + guard * pose
+        parryPivot.localPosition = restPosition + (guard + (guardSide == GuardSide.High ? Vector3.up * .045f : Vector3.right * (.085f * (int)guardSide))) * pose
             + Vector3.back * (0.09f * recoil);
         parryPivot.localRotation = restRotation * Quaternion.Euler(
-            -1f * pose - 8f * recoil, -3f * pose, (sword ? 19f : -8f) * pose + 9f * recoil);
+            -1f * pose - 8f * recoil, -3f * pose, ((sword ? 19f : -8f) - 21f * (int)guardSide) * pose + 9f * recoil);
         if (Binding)
         {
             float age = Time.time - parryContact;
