@@ -1,12 +1,11 @@
 using System.IO;
-using Unity.AI.Navigation;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 
 public static class EnemyObstacleSetup
 {
-    [MenuItem("Tools/Dungeon RPG/Add Obstacle Course and Bake")]
+    [MenuItem("Tools/Dungeon RPG/Add Obstacle Course")]
     public static void AddCourse()
     {
         if (EditorApplication.isPlayingOrWillChangePlaymode) return;
@@ -30,7 +29,7 @@ public static class EnemyObstacleSetup
         EnemySetup.AddEnemy();
         EditorSceneManager.MarkSceneDirty(root.scene);
         Selection.activeGameObject = root;
-        Debug.Log("OBSTACLE_COURSE_OK: Four solid obstacles added and navigation baked. Save the scene, then press Play.");
+        Debug.Log("OBSTACLE_COURSE_OK: Four solid obstacles added. Save the scene, then press Play.");
     }
 
     private static void AddWall(Transform parent, Material material, string name, Vector3 position, Vector3 size)
@@ -42,9 +41,6 @@ public static class EnemyObstacleSetup
         wall.transform.localPosition = position;
         wall.transform.localScale = size;
         wall.GetComponent<Renderer>().sharedMaterial = material;
-        NavMeshModifier modifier = Undo.AddComponent<NavMeshModifier>(wall);
-        modifier.overrideArea = true;
-        modifier.area = 1; // Not Walkable: wall tops are not destinations.
     }
 
     private static Material GetWallMaterial()

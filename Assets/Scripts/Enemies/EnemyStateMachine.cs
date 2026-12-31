@@ -1,8 +1,5 @@
 using UnityEngine;
-using UnityEngine.AI;
 
-// Hand-written finite state machine. The agent only routes and moves to the chosen destination.
-[RequireComponent(typeof(NavMeshAgent))]
 [DisallowMultipleComponent]
 public class EnemyStateMachine : MonoBehaviour
 {
@@ -28,7 +25,7 @@ public class EnemyStateMachine : MonoBehaviour
     public State CurrentState { get; private set; }
     public bool AdjustingRange => stepping || retreating;
     public bool AttackInProgress => CurrentState == State.Attack || CurrentState == State.FollowUp;
-    public Vector3 Velocity => OnMesh ? agent.velocity : Vector3.zero;
+    public Vector3 Velocity => navigator?.Velocity ?? Vector3.zero;
     public float MoveSpeed => Velocity.magnitude;
     public bool SeesTarget { get; private set; }
     public Transform Target
@@ -37,14 +34,16 @@ public class EnemyStateMachine : MonoBehaviour
         set { target = value; targetHealth = target ? target.GetComponent<PlayerHealth>() : null; }
     }
 
-    private NavMeshAgent agent;
+    private DungeonPathfinder navigator;
+    private float moveSpeed;
+    [SerializeField] private float chaseSpeed = 3f, chaseStop = 1.8f, angularSpeed = 360f;
     private EnemyPoise poise;
     private EnemyHealth health;
     private PlayerHealth targetHealth;
     private WardenAttackAnimation weapon;
     private Vector3 home, lastSeen;
     private Quaternion homeFacing, scanFacing;
-    private float chaseSpeed, chaseStop, nextRepath, enteredAt, scanStarted, alertedUntil;
+    private float nextRepath, enteredAt, scanStarted, alertedUntil;
     [Header("Duel spacing")]
     [SerializeField, Min(.5f)] private float crowdDistance = 1.26f;
     [SerializeField, Range(.05f,.4f)] private float plantTime = .14f;
@@ -54,18 +53,15 @@ public class EnemyStateMachine : MonoBehaviour
     private int patrolIndex;
     private bool returning, knowsPosition;
     private const float Arrival = 0.22f;
-    private bool OnMesh => agent.isActiveAndEnabled && agent.isOnNavMesh;
     private bool Alive => target && target.gameObject.activeInHierarchy && (!targetHealth || targetHealth.CurrentHealth > 0);
     private bool Armed => weapon && weapon.isActiveAndEnabled && weapon.Configured;
 
     private void Awake()
     {
-        agent = GetComponent<NavMeshAgent>();
+        navigator = new DungeonPathfinder(transform);
         poise = GetComponent<EnemyPoise>();
         health = GetComponent<EnemyHealth>();
         weapon = GetComponent<WardenAttackAnimation>();
-        chaseSpeed = agent.speed;
-        chaseStop = agent.stoppingDistance;
         home = transform.position;
         homeFacing = transform.rotation;
         Target = target;
@@ -74,7 +70,6 @@ public class EnemyStateMachine : MonoBehaviour
     private void OnEnable()
     {
         if (health) health.OnHealthDamaged += Alert;
-        agent.updateRotation = false;
         enteredAt = Time.time;
         CurrentState = State.Idle;
         SeesTarget = knowsPosition = returning = false;
@@ -90,9 +85,6 @@ public class EnemyStateMachine : MonoBehaviour
             var player = FindAnyObjectByType<FirstPersonController>();
             if (player) Target = player.transform;
         }
-        if (!OnMesh && agent.enabled && Sample(home, 2f, out var spawn)) agent.Warp(spawn);
-        if (!OnMesh) Debug.LogWarning("Enemy needs a baked NavMesh under its feet.", this);
-        else home = transform.position;
     }
 
     private void OnDisable()
@@ -100,14 +92,17 @@ public class EnemyStateMachine : MonoBehaviour
         if (health) health.OnHealthDamaged -= Alert;
         if (weapon) weapon.CancelSwing();
         StopMoving();
-        agent.updateRotation = true;
-        agent.speed = chaseSpeed;
-        agent.stoppingDistance = chaseStop;
     }
 
     private void Alert(EnemyHealth.DamageResult hit) => alertedUntil = Time.time + 1.5f;
 
     private void Update()
+    {
+        UpdateState();
+        navigator.Tick(moveSpeed, Time.deltaTime);
+    }
+
+    private void UpdateState()
     {
         if (poise && poise.Broken)
         {
@@ -223,18 +218,14 @@ public class EnemyStateMachine : MonoBehaviour
     // Only accept a short, clear path on the current surface. Never route a sidestep around a wall.
     private bool TryStep(float angle)
     {
-        if (!OnMesh) return false;
         Vector3 away = Vector3.ProjectOnPlane(transform.position - target.position, Vector3.up);
         if (away.sqrMagnitude < .001f) away = -transform.forward;
         float radius = weapon.Reach - .14f;
         Vector3 goal = target.position + Quaternion.AngleAxis(angle, Vector3.up) * away.normalized * radius;
-        if (!Sample(goal, .18f, out var point) || agent.Raycast(point, out _)
-            || Physics.Linecast(transform.position + Vector3.up, point + Vector3.up,
+        if (Physics.Linecast(transform.position + Vector3.up, goal + Vector3.up,
                 Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) return false;
-        agent.speed = walkSpeed;
-        agent.stoppingDistance = .025f;
-        agent.isStopped = false;
-        return agent.SetDestination(point);
+        moveSpeed = walkSpeed;
+        return navigator.Plan(goal, target, .18f, .025f, directOnly: true);
     }
 
     private void Pursue()
@@ -271,7 +262,7 @@ public class EnemyStateMachine : MonoBehaviour
     private void BeginPatrol()
     {
         enteredAt = Time.time;
-        if (!OnMesh || patrolRadius <= 0f) return;
+        if (patrolRadius <= 0f) return;
         // Alternate short sentry rounds with a return to the guard post.
         var point = home;
         if (!returning)
@@ -318,43 +309,20 @@ public class EnemyStateMachine : MonoBehaviour
         direction.y = 0;
         if (direction.sqrMagnitude < 0.0001f) return;
         transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(direction),
-            agent.angularSpeed * Time.deltaTime);
+            angularSpeed * Time.deltaTime);
     }
 
-    private void FaceTravel() { if (OnMesh) TurnTo(agent.desiredVelocity); }
-
-    private bool Sample(Vector3 point, float radius, out Vector3 result)
-    {
-        var filter = new NavMeshQueryFilter { agentTypeID = agent.agentTypeID, areaMask = agent.areaMask };
-        bool found = NavMesh.SamplePosition(point, out var hit, radius, filter);
-        result = hit.position;
-        return found;
-    }
+    private void FaceTravel() => TurnTo(navigator.Direction);
 
     private bool MoveTo(Vector3 point, float speed, float stop)
     {
-        if (!OnMesh || !Sample(point, targetSampleRadius, out var destination)) return false;
-        agent.speed = speed;
-        agent.stoppingDistance = stop;
-        agent.isStopped = false;
-        return agent.SetDestination(destination);
+        moveSpeed = speed;
+        return navigator.Plan(point, target, targetSampleRadius, stop);
     }
 
-    private bool ArrivedOrBlocked()
-    {
-        if (!OnMesh || Time.time - enteredAt > 12f) return true;
-        if (agent.pathPending) return false;
-        return !agent.hasPath || agent.pathStatus == NavMeshPathStatus.PathInvalid ||
-            agent.remainingDistance <= Arrival + 0.05f;
-    }
+    private bool ArrivedOrBlocked() => !navigator.Moving || Time.time - enteredAt > 12f;
 
-    private void StopMoving()
-    {
-        if (!OnMesh) return;
-        agent.isStopped = true;
-        if (agent.hasPath || agent.pathPending) agent.ResetPath();
-        agent.velocity = Vector3.zero;
-    }
+    private void StopMoving() => navigator?.Stop();
 
     private void OnDrawGizmosSelected()
     {

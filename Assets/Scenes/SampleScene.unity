@@ -163,7 +163,6 @@ GameObject:
   - component: {fileID: 235956156}
   - component: {fileID: 235956155}
   - component: {fileID: 235956154}
-  - component: {fileID: 235956153}
   m_Layer: 0
   m_Name: South Crate
   m_TagString: Untagged
@@ -186,26 +185,6 @@ Transform:
   m_Children: []
   m_Father: {fileID: 254048103}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!114 &235956153
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 235956151}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 1e3fdca004f2d45fe8abbed571a8abd5, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Unity.AI.Navigation::Unity.AI.Navigation.NavMeshModifier
-  m_SerializedVersion: 0
-  m_OverrideArea: 1
-  m_Area: 1
-  m_OverrideGenerateLinks: 0
-  m_GenerateLinks: 0
-  m_IgnoreFromBuild: 0
-  m_ApplyToChildren: 1
-  m_AffectedAgents: ffffffffi
 --- !u!23 &235956154
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -601,7 +580,6 @@ GameObject:
   - component: {fileID: 459405273}
   - component: {fileID: 459405272}
   - component: {fileID: 459405271}
-  - component: {fileID: 459405270}
   m_Layer: 0
   m_Name: Centre Divider
   m_TagString: Untagged
@@ -624,26 +602,6 @@ Transform:
   m_Children: []
   m_Father: {fileID: 254048103}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!114 &459405270
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 459405268}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 1e3fdca004f2d45fe8abbed571a8abd5, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Unity.AI.Navigation::Unity.AI.Navigation.NavMeshModifier
-  m_SerializedVersion: 0
-  m_OverrideArea: 1
-  m_Area: 1
-  m_OverrideGenerateLinks: 0
-  m_GenerateLinks: 0
-  m_IgnoreFromBuild: 0
-  m_ApplyToChildren: 1
-  m_AffectedAgents: ffffffffi
 --- !u!23 &459405271
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -878,7 +836,6 @@ GameObject:
   - component: {fileID: 936519956}
   - component: {fileID: 936519955}
   - component: {fileID: 936519954}
-  - component: {fileID: 936519953}
   m_Layer: 0
   m_Name: West Wall
   m_TagString: Untagged
@@ -901,26 +858,6 @@ Transform:
   m_Children: []
   m_Father: {fileID: 254048103}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!114 &936519953
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 936519951}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 1e3fdca004f2d45fe8abbed571a8abd5, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Unity.AI.Navigation::Unity.AI.Navigation.NavMeshModifier
-  m_SerializedVersion: 0
-  m_OverrideArea: 1
-  m_Area: 1
-  m_OverrideGenerateLinks: 0
-  m_GenerateLinks: 0
-  m_IgnoreFromBuild: 0
-  m_ApplyToChildren: 1
-  m_AffectedAgents: ffffffffi
 --- !u!23 &936519954
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -1011,7 +948,6 @@ GameObject:
   - component: {fileID: 1170363834}
   - component: {fileID: 1170363833}
   - component: {fileID: 1170363832}
-  - component: {fileID: 1170363831}
   m_Layer: 0
   m_Name: Southwest Wall
   m_TagString: Untagged
@@ -1034,26 +970,6 @@ Transform:
   m_Children: []
   m_Father: {fileID: 254048103}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!114 &1170363831
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1170363829}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 1e3fdca004f2d45fe8abbed571a8abd5, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Unity.AI.Navigation::Unity.AI.Navigation.NavMeshModifier
-  m_SerializedVersion: 0
-  m_OverrideArea: 1
-  m_Area: 1
-  m_OverrideGenerateLinks: 0
-  m_GenerateLinks: 0
-  m_IgnoreFromBuild: 0
-  m_ApplyToChildren: 1
-  m_AffectedAgents: ffffffffi
 --- !u!23 &1170363832
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -1288,7 +1204,6 @@ GameObject:
   - component: {fileID: 1488232147}
   - component: {fileID: 1488232149}
   - component: {fileID: 1488232148}
-  - component: {fileID: 1488232150}
   - component: {fileID: 1488232151}
   - component: {fileID: 1488232153}
   - component: {fileID: 1488232152}
@@ -1359,26 +1274,6 @@ CharacterController:
   m_SkinWidth: 0.08
   m_MinMoveDistance: 0.001
   m_Center: {x: 0, y: 0.9, z: 0}
---- !u!114 &1488232150
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1488232146}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 1e3fdca004f2d45fe8abbed571a8abd5, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Unity.AI.Navigation::Unity.AI.Navigation.NavMeshModifier
-  m_SerializedVersion: 0
-  m_OverrideArea: 0
-  m_Area: 0
-  m_OverrideGenerateLinks: 0
-  m_GenerateLinks: 0
-  m_IgnoreFromBuild: 1
-  m_ApplyToChildren: 1
-  m_AffectedAgents: ffffffffi
 --- !u!114 &1488232151
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1497,7 +1392,6 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 1823315028}
-  - component: {fileID: 1823315027}
   - component: {fileID: 1823315026}
   - component: {fileID: 1823315029}
   - component: {fileID: 1823315030}
@@ -1535,28 +1429,6 @@ MonoBehaviour:
   walkSpeed: 1.18
   repathInterval: 0.2
   targetSampleRadius: 2
---- !u!195 &1823315027
-NavMeshAgent:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1823315025}
-  m_Enabled: 1
-  m_AgentTypeID: 0
-  m_Radius: 0.5
-  m_Speed: 3
-  m_Acceleration: 12
-  avoidancePriority: 50
-  m_AngularSpeed: 360
-  m_StoppingDistance: 1.8
-  m_AutoTraverseOffMeshLink: 1
-  m_AutoBraking: 1
-  m_AutoRepath: 1
-  m_Height: 1.98
-  m_BaseOffset: 0
-  m_WalkableMask: 4294967295
-  m_ObstacleAvoidanceType: 4
 --- !u!4 &1823315028
 Transform:
   m_ObjectHideFlags: 0
@@ -1668,7 +1540,6 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 2093657478}
-  - component: {fileID: 2093657477}
   m_Layer: 0
   m_Name: Navigation
   m_TagString: Untagged
@@ -1676,38 +1547,6 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!114 &2093657477
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 2093657476}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 7a5ac11cc976e418e8d13136b07e1f52, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Unity.AI.Navigation::Unity.AI.Navigation.NavMeshSurface
-  m_SerializedVersion: 0
-  m_AgentTypeID: 0
-  m_CollectObjects: 0
-  m_Size: {x: 10, y: 10, z: 10}
-  m_Center: {x: 0, y: 2, z: 0}
-  m_LayerMask:
-    serializedVersion: 2
-    m_Bits: 4294967295
-  m_UseGeometry: 1
-  m_DefaultArea: 0
-  m_GenerateLinks: 0
-  m_IgnoreNavMeshAgent: 1
-  m_IgnoreNavMeshObstacle: 1
-  m_OverrideTileSize: 0
-  m_TileSize: 256
-  m_OverrideVoxelSize: 1
-  m_VoxelSize: 0.08
-  m_MinRegionArea: 2
-  m_NavMeshData: {fileID: 23800000, guid: 3ba361b2c0bba20459506c83cd4b066d, type: 2}
-  m_BuildHeightMesh: 0
 --- !u!4 &2093657478
 Transform:
   m_ObjectHideFlags: 0
