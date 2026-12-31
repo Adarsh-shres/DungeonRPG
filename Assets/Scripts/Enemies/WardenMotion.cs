@@ -143,12 +143,12 @@ public sealed class WardenMotion
             hasIdled = true;
         }
         wasIdle = idle;
-        bool moving = speed > 0.06f && (brain.AdjustingRange || state == EnemyStateMachine.State.Walk ||
-            state == EnemyStateMachine.State.Search || state == EnemyStateMachine.State.Chase);
+        bool moving = speed > .06f;
         bool running = moving && !brain.AdjustingRange && state == EnemyStateMachine.State.Chase;
         AnimationClip clip;
         if (moving) clip = running ? chase : walk;
         else if (state == EnemyStateMachine.State.Search) clip = search;
+        else if (state == EnemyStateMachine.State.Suspicious && watch) clip = watch;
         else
         {
             if (idle && phase >= 1 && (current == guard || current == watch))
@@ -163,6 +163,7 @@ public sealed class WardenMotion
         // Keep the same support leg across a walk/run change. Advance in strides per metre.
         if (clip != current && !(moving && (current == walk || current == chase))) phase = 0;
         float rate = moving ? speed / (running ? 2f : 1.18f) : 1f / clip.length;
+        if (running) rate = Mathf.Min(rate, 2.4f);
         if (brain.AdjustingRange && Vector3.Dot(brain.Velocity, brain.transform.forward) < -.4f) rate = -rate;
         phase = Mathf.Repeat(phase, 1) + rate * Time.deltaTime;
         Sample(clip, Mathf.Repeat(phase, 1) * clip.length, blendTime);

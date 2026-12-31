@@ -3,7 +3,7 @@ using UnityEngine;
 [DisallowMultipleComponent]
 public class EnemyStateMachine : MonoBehaviour
 {
-    public enum State { Idle, Walk, Chase, Search, Attack, FollowUp, Recovery, Stagger }
+    public enum State { Idle, Walk, Chase, Search, Attack, FollowUp, Recovery, Stagger, Suspicious, Investigate, Return }
 
     [SerializeField] private Transform target;
     [Header("Perception")]
@@ -12,6 +12,24 @@ public class EnemyStateMachine : MonoBehaviour
     [SerializeField, Min(0)] private float nearbyRadius = 2.35f;
     [SerializeField, Min(0)] private float loseSightRadius = 9f;
     [SerializeField, Min(0)] private float searchSeconds = 3f;
+
+    [SerializeField, Min(.05f)] private float confirmationSeconds = .65f;
+    [SerializeField, Min(1)] private float memorySeconds = 16f;
+    [SerializeField, Min(.5f)] private float searchRadius = 2.4f;
+    [SerializeField, Range(0, 4)] private int extraSearchPoints = 2;
+
+    [Header("Pursuit")]
+    [SerializeField, Min(1)] private float leashDistance = 14f;
+    [SerializeField, Min(.1f)] private float chaseSpeed = 4.6f;
+    [SerializeField, Min(.1f)] private float sprintSpeed = 6.5f;
+    [SerializeField, Min(.1f)] private float burstSpeed = 7.5f;
+    [SerializeField, Min(0)] private float chaseStop = 1.8f;
+    [SerializeField, Min(1)] private float angularSpeed = 360f;
+
+    [Header("Stamina (out of 100)")]
+    [SerializeField, Min(1)] private float sprintDrain = 24f;
+    [SerializeField, Min(1)] private float staminaRegen = 14f;
+    [SerializeField, Range(1, 35)] private float strikeCost = 18f;
 
     [Header("Patrol")]
     [SerializeField, Min(0)] private float patrolRadius = 2.6f;
@@ -34,9 +52,18 @@ public class EnemyStateMachine : MonoBehaviour
         set { target = value; targetHealth = target ? target.GetComponent<PlayerHealth>() : null; }
     }
 
-    private DungeonPathfinder navigator;
+    private DungeonPathfinder navigator, retryProbe;
     private float moveSpeed;
-    [SerializeField] private float chaseSpeed = 3f, chaseStop = 1.8f, angularSpeed = 360f;
+    public float Stamina { get; private set; }
+    public float Awareness { get; private set; }
+    public bool Exhausted { get; private set; }
+    private float regenAt, burstUntil, burstReady, memoryUntil, retryAt;
+    private float lastProgress, sampledAt, nextReturnAttempt;
+    private Vector3 progressPosition, sampledTarget, blockedTarget;
+    private int failedPlans, searchPoint;
+    private bool confirmed, returningHome;
+    private readonly System.Random patrolRandom = new System.Random();
+    private float patrolAngle, searchAngle;
     private EnemyPoise poise;
     private EnemyHealth health;
     private PlayerHealth targetHealth;
@@ -50,8 +77,7 @@ public class EnemyStateMachine : MonoBehaviour
     private int exchanges;
     private bool retreating, stepping;
     private float plantedAt, retreatUntil;
-    private int patrolIndex;
-    private bool returning, knowsPosition;
+    private bool knowsPosition;
     private const float Arrival = 0.22f;
     private bool Alive => target && target.gameObject.activeInHierarchy && (!targetHealth || targetHealth.CurrentHealth > 0);
     private bool Armed => weapon && weapon.isActiveAndEnabled && weapon.Configured;
@@ -72,7 +98,11 @@ public class EnemyStateMachine : MonoBehaviour
         if (health) health.OnHealthDamaged += Alert;
         enteredAt = Time.time;
         CurrentState = State.Idle;
-        SeesTarget = knowsPosition = returning = false;
+        SeesTarget = knowsPosition = confirmed = returningHome = Exhausted = false;
+        Stamina = 100;
+        Awareness = 0;
+        regenAt = retryAt = memoryUntil = burstUntil = burstReady = 0;
+        patrolAngle = (float)patrolRandom.NextDouble() * 360f;
         exchanges = 0;
         retreating = stepping = false;
         alertedUntil = -1f;
@@ -98,14 +128,28 @@ public class EnemyStateMachine : MonoBehaviour
 
     private void Update()
     {
+        if (Time.deltaTime <= 0) return;
+        if (!AttackInProgress && Time.time >= regenAt)
+            Stamina = Mathf.Min(100, Stamina + staminaRegen * Time.deltaTime);
+        if (Stamina >= 40) Exhausted = false;
         UpdateState();
         navigator.Tick(moveSpeed, Time.deltaTime);
+        if (CurrentState == State.Chase && MoveSpeed > chaseSpeed + .05f)
+            Spend(sprintDrain * Time.deltaTime);
+    }
+
+    private void Spend(float amount)
+    {
+        Stamina = Mathf.Max(0, Stamina - amount);
+        regenAt = Time.time + .8f;
+        if (Stamina < strikeCost) Exhausted = true;
     }
 
     private void UpdateState()
     {
         if (poise && poise.Broken)
         {
+            SeesTarget = false;
             if (CurrentState != State.Stagger) Enter(State.Stagger);
             return;
         }
@@ -113,41 +157,66 @@ public class EnemyStateMachine : MonoBehaviour
 
         if (!Alive)
         {
-            knowsPosition = false;
-            if (CurrentState != State.Idle && CurrentState != State.Walk) Enter(State.Idle);
+            Forget();
+            if (CurrentState != State.Idle && CurrentState != State.Walk && CurrentState != State.Return)
+                Enter(State.Return);
         }
 
         bool visible = SeesTarget = Alive && CanSeePlayer();
-        if (visible)
+        bool pursuing = CurrentState == State.Chase || CurrentState == State.Investigate ||
+                        CurrentState == State.Search || CurrentState == State.Suspicious;
+        // Finish committed strikes. A guard beyond its post boundary must disengage.
+        if (pursuing && (!InsideLeash(transform.position) || (visible && !InsideLeash(target.position))))
         {
-            lastSeen = target.position;
-            knowsPosition = true;
+            Enter(State.Return);
+            return;
         }
 
+        bool canEngage = visible && CanEngage();
+        bool detected = Observe(canEngage);
         switch (CurrentState)
         {
             case State.Idle:
-                if (visible) Enter(State.Chase);
+            case State.Walk:
+                if (detected) Enter(State.Chase);
+                else if (canEngage) Enter(State.Suspicious);
+                else if (CurrentState == State.Walk)
+                {
+                    if (ArrivedOrBlocked()) Enter(State.Idle);
+                    else FaceTravel();
+                }
                 else if (Time.time - enteredAt >= idleSeconds) BeginPatrol();
                 break;
-            case State.Walk:
-                if (visible) Enter(State.Chase);
-                else if (ArrivedOrBlocked()) Enter(State.Idle);
+            case State.Suspicious:
+                if (detected) Enter(State.Chase);
+                else if (!visible) Enter(State.Investigate);
+                else TurnTo(lastSeen - transform.position);
+                break;
+            case State.Investigate:
+                if (detected) Enter(State.Chase);
+                else if (canEngage) Enter(State.Suspicious);
+                else if (ArrivedOrBlocked()) Enter(State.Search);
                 else FaceTravel();
                 break;
             case State.Search:
-                if (visible) Enter(State.Chase);
+                if (detected) Enter(State.Chase);
+                else if (canEngage) Enter(State.Suspicious);
                 else Search();
                 break;
+            case State.Return:
+                if (detected) Enter(State.Chase);
+                else if (canEngage) Enter(State.Suspicious);
+                else ReturnHome();
+                break;
             case State.Chase:
-                if (!visible) Enter(State.Search);
+                if (!detected) Enter(State.Investigate);
                 else Pursue();
                 break;
             case State.Attack:
             case State.FollowUp:
                 if (Armed && weapon.Swinging) break;
                 // Recheck sight, facing and reach after the committed opener.
-                if (CurrentState == State.Attack && visible && Armed && weapon.CanFollowUp
+                if (CurrentState == State.Attack && visible && Armed && !Exhausted && weapon.CanFollowUp
                     && InReach() && Facing(target.position, 13f))
                     Enter(State.FollowUp);
                 else Enter(State.Recovery);
@@ -160,13 +229,13 @@ public class EnemyStateMachine : MonoBehaviour
                     if (!stepping && Armed && !weapon.WasParried && exchanges % 2 == 0
                         && Time.time - enteredAt >= weapon.Recovery - .54f && InReach())
                     {
-                        stepping = true;
-                        TryStep((exchanges % 4 == 0 ? -1 : 1) * 14f);
+                        stepping = TryStep((exchanges % 4 == 0 ? -1 : 1) * 14f);
                     }
                 }
                 else if (stepping) StopMoving();
                 if (Time.time - enteredAt >= (Armed ? weapon.Recovery : 0f))
-                    Enter(visible ? State.Chase : knowsPosition ? State.Search : State.Idle);
+                    Enter(detected ? State.Chase : knowsPosition && InsideLeash(transform.position)
+                        ? State.Investigate : State.Return);
                 break;
         }
     }
@@ -186,27 +255,80 @@ public class EnemyStateMachine : MonoBehaviour
         {
             case State.Chase:
                 nextRepath = 0f;
+                failedPlans = 0;
+                lastProgress = sampledAt = Time.time;
+                progressPosition = transform.position;
+                sampledTarget = lastSeen;
+                break;
+            case State.Investigate:
+                MoveTo(lastSeen, 2.2f, Arrival);
                 break;
             case State.Search:
-                scanStarted = -1f;
-                if (!MoveTo(lastSeen, walkSpeed, Arrival)) BeginScan();
+                searchPoint = 0;
+                searchAngle = transform.eulerAngles.y;
+                BeginScan();
+                break;
+            case State.Return:
+                nextReturnAttempt = 0f;
                 break;
             case State.Attack:
             case State.FollowUp:
+                Spend(strikeCost);
                 weapon.BeginSwing(next == State.FollowUp);
                 break;
-            case State.Idle:
-                knowsPosition = false;
-                break;
         }
+    }
+
+    private bool InsideLeash(Vector3 point) => (point - home).sqrMagnitude <= leashDistance * leashDistance;
+
+    private void Forget()
+    {
+        knowsPosition = confirmed = false;
+        Awareness = 0;
+    }
+
+    private bool CanEngage()
+    {
+        if (!InsideLeash(target.position) || !InsideLeash(transform.position)) return false;
+        if (CurrentState == State.Return && Vector3.Distance(target.position, home) > leashDistance * .8f)
+            return false;
+        if (retryAt <= 0) return true;
+        if ((target.position - blockedTarget).sqrMagnitude <= 1f)
+        {
+            if (Time.time < retryAt) return false;
+            // Test whether a barrier has opened without overwriting a search or return route.
+            retryAt = Time.time + 8f;
+            retryProbe ??= new DungeonPathfinder(transform);
+            if (!retryProbe.Plan(target.position, target, targetSampleRadius, 0)) return false;
+        }
+        retryAt = 0;
+        return true;
+    }
+
+    private bool Observe(bool canEngage)
+    {
+        if (!canEngage)
+        {
+            if (Time.time >= memoryUntil) Forget();
+            else Awareness = Mathf.MoveTowards(Awareness, 0, Time.deltaTime / memorySeconds);
+            return false;
+        }
+
+        lastSeen = target.position;
+        knowsPosition = true;
+        memoryUntil = Time.time + memorySeconds;
+        bool immediate = Time.time <= alertedUntil || (lastSeen - transform.position).sqrMagnitude <= nearbyRadius * nearbyRadius;
+        Awareness = immediate || confirmed ? 1f : Mathf.Min(1f, Awareness + Time.deltaTime / confirmationSeconds);
+        confirmed = Awareness >= 1f;
+        return confirmed;
     }
 
     private bool CanSeePlayer()
     {
         Vector3 delta = target.position - transform.position;
-        float range = knowsPosition ? Mathf.Max(loseSightRadius, detectionRadius) : detectionRadius;
+        float range = confirmed ? Mathf.Max(loseSightRadius, detectionRadius) : detectionRadius;
         if (delta.sqrMagnitude > range * range) return false;
-        if (delta.sqrMagnitude > nearbyRadius * nearbyRadius && Time.time > alertedUntil &&
+        if (Time.time > alertedUntil &&
             !Facing(target.position, fieldOfView * 0.5f)) return false;
         return !Physics.Linecast(transform.position + Vector3.up * 1.58f,
             target.position + Vector3.up * 1.1f, out var block, Physics.DefaultRaycastLayers,
@@ -230,9 +352,18 @@ public class EnemyStateMachine : MonoBehaviour
 
     private void Pursue()
     {
+        if (!Armed && (target.position - transform.position).sqrMagnitude <= (chaseStop + .05f) * (chaseStop + .05f))
+        {
+            lastProgress = Time.time;
+            StopMoving();
+            TurnTo(target.position - transform.position);
+            return;
+        }
         if (Armed && InReach())
         {
+            lastProgress = Time.time;
             TurnTo(target.position - transform.position);
+            if (Exhausted) { StopMoving(); plantedAt = -1; return; }
             float range = Vector3.Distance(target.position, transform.position);
             if (plantedAt < 0 && !retreating && range < crowdDistance)
             {
@@ -254,44 +385,121 @@ public class EnemyStateMachine : MonoBehaviour
         {
             nextRepath = Time.time + repathInterval;
             float stop = Armed ? Mathf.Min(chaseStop, Mathf.Max(0f, weapon.Reach - 0.15f)) : chaseStop;
-            if (!MoveTo(lastSeen, chaseSpeed, stop)) StopMoving();
+            Vector3 here = transform.position;
+            if ((here - progressPosition).sqrMagnitude > .04f)
+            {
+                lastProgress = Time.time;
+                progressPosition = here;
+            }
+            float pace = PursuitSpeed(here);
+            if (MoveTo(lastSeen, pace, stop)) failedPlans = 0;
+            else
+            {
+                StopMoving();
+                failedPlans++;
+            }
+
+            // A successful plan can still stall against a newly closed door.
+            if (failedPlans >= 3 || Time.time - lastProgress > 1.6f)
+            {
+                blockedTarget = lastSeen;
+                retryAt = Time.time + 8f;
+                Enter(State.Search);
+                return;
+            }
         }
         FaceTravel();
+    }
+
+    private float PursuitSpeed(Vector3 here)
+    {
+        Vector3 offset = lastSeen - here;
+        float elapsed = Time.time - sampledAt;
+        float fleeing = elapsed > .01f ? Vector3.Dot(lastSeen - sampledTarget, offset.normalized) / elapsed : 0;
+        sampledTarget = lastSeen;
+        sampledAt = Time.time;
+        if (Exhausted) return 2.6f;
+        if (offset.magnitude < 3f || fleeing < 4.2f) return chaseSpeed;
+        if (offset.magnitude >= 5f && Time.time >= burstReady && Stamina >= 55f)
+        {
+            burstUntil = Time.time + 1.25f;
+            burstReady = Time.time + 5f;
+        }
+        return Time.time < burstUntil ? burstSpeed : sprintSpeed;
     }
 
     private void BeginPatrol()
     {
         enteredAt = Time.time;
         if (patrolRadius <= 0f) return;
-        // Alternate short sentry rounds with a return to the guard post.
-        var point = home;
-        if (!returning)
-        {
-            var direction = Quaternion.Euler(0f, 90f * (++patrolIndex % 4), 0f) * Vector3.forward;
-            point += homeFacing * direction * patrolRadius;
-        }
-        returning = !returning;
         Enter(State.Walk);
-        if (!MoveTo(point, walkSpeed, Arrival)) Enter(State.Idle);
+        returningHome = !returningHome;
+        if (!returningHome && MoveTo(home, walkSpeed, Arrival)) return;
+        for (int i = 0; i < 4; i++)
+        {
+            patrolAngle += 60f + 120f * (float)patrolRandom.NextDouble();
+            float radius = Mathf.Min(patrolRadius, leashDistance) * (.55f + .45f * (float)patrolRandom.NextDouble());
+            var point = home + homeFacing * Quaternion.Euler(0, patrolAngle, 0) * Vector3.forward * radius;
+            if (MoveTo(point, walkSpeed, Arrival)) return;
+        }
+        Enter(State.Idle);
+    }
+
+    private void ReturnHome()
+    {
+        if ((transform.position - home).sqrMagnitude < .36f)
+        {
+            StopMoving();
+            transform.rotation = Quaternion.RotateTowards(transform.rotation, homeFacing, angularSpeed * Time.deltaTime);
+            if (Quaternion.Angle(transform.rotation, homeFacing) < 1f)
+            {
+                returningHome = false;
+                Enter(State.Idle);
+            }
+            return;
+        }
+
+        if (navigator.Moving) FaceTravel();
+        else if (Time.time >= nextReturnAttempt)
+        {
+            nextReturnAttempt = Time.time + 2f;
+            MoveTo(home, 2.2f, Arrival);
+        }
     }
 
     private void Search()
     {
+        if (!knowsPosition || Time.time - enteredAt > 14f)
+        {
+            Enter(State.Return);
+            return;
+        }
         if (scanStarted < 0f)
         {
-            if (!ArrivedOrBlocked()) { FaceTravel(); return; }
+            if (navigator.Moving) { FaceTravel(); return; }
             BeginScan();
         }
 
         float elapsed = Time.time - scanStarted;
-        if (elapsed >= searchSeconds)
+        float duration = searchPoint == 0 ? searchSeconds : searchSeconds * .5f;
+        if (elapsed < duration)
         {
-            returning = true;
-            Enter(State.Idle);
+            float yaw = 58f * Mathf.Sin(2f * Mathf.PI * elapsed / duration);
+            transform.rotation = scanFacing * Quaternion.Euler(0, yaw, 0);
             return;
         }
-        float yaw = 23f * Mathf.Sin(2f * Mathf.PI * elapsed / searchSeconds);
-        transform.rotation = scanFacing * Quaternion.Euler(0, yaw, 0);
+
+        // Search the remembered location, never the hidden player's actual position.
+        while (searchPoint < extraSearchPoints)
+        {
+            float angle = searchAngle + (searchPoint % 2 == 0 ? 1 : -1) * (55f + 30f * (searchPoint / 2));
+            searchPoint++;
+            var point = lastSeen + Quaternion.Euler(0, angle, 0) * Vector3.forward * searchRadius;
+            if (!InsideLeash(point) || !MoveTo(point, 2.2f, Arrival)) continue;
+            scanStarted = -1f;
+            return;
+        }
+        Enter(State.Return);
     }
 
     private void BeginScan()

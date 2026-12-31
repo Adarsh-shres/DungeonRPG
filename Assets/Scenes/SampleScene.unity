@@ -1429,6 +1429,7 @@ MonoBehaviour:
   walkSpeed: 1.18
   repathInterval: 0.2
   targetSampleRadius: 2
+  chaseSpeed: 4.6
 --- !u!4 &1823315028
 Transform:
   m_ObjectHideFlags: 0
